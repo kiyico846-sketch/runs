@@ -1,0 +1,6 @@
+{
+  "name": "Runs",
+  "description": "Companheiro digital estilo OpenBot/GrokBot com proteção DNS local (VpnService), hábitos, foco, progresso e coach externo via MCP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,263 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode(val labelPt: String) {
+    SYSTEM("Sistema"),
+    LIGHT("Claro"),
+    DARK("Escuro");
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode =
+            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+private val Context.runsDataStore: DataStore<Preferences> by preferencesDataStore(name = "runs_prefs")
+
+class RunsPreferences(private val context: Context) {
+
+    object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val VPN_DESIRED_ACTIVE = booleanPreferencesKey("vpn_desired_active")
+        val AUTO_START_BOOT = booleanPreferencesKey("auto_start_boot")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val BLOCK_ADULT_ENABLED = booleanPreferencesKey("block_adult_enabled")
+        val PIN_HASH = stringPreferencesKey("pin_hash")
+        val PIN_SALT = stringPreferencesKey("pin_salt")
+        val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val FOCUS_END_EPOCH_MS = longPreferencesKey("focus_end_epoch_ms")
+        val FOCUS_DURATION_MIN = intPreferencesKey("focus_duration_min")
+        val FOCUS_LABEL = stringPreferencesKey("focus_label")
+        val MCP_TOKEN = stringPreferencesKey("mcp_token")
+        val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
+        val OVERLAY_SIZE_DP = intPreferencesKey("overlay_size_dp")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val SELECTED_FOCUS_TAGS = stringSetPreferencesKey("selected_focus_tags")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val MASCOT_NAME = stringPreferencesKey("mascot_name")
+        val DAILY_FOCUS_GOAL_MIN = intPreferencesKey("daily_focus_goal_min")
+        val PRIMARY_DISTRACTION = stringPreferencesKey("primary_distraction")
+        val RESTORE_OVERLAY_ON_BOOT = booleanPreferencesKey("restore_overlay_on_boot")
+        val BOOT_NOTIFY_ENABLED = booleanPreferencesKey("boot_notify_enabled")
+        val UPDATE_SOURCE_URL = stringPreferencesKey("update_source_url")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    }
+
+    val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
+    val darkTheme: Flow<Boolean> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) != ThemeMode.LIGHT }
+    val vpnDesiredActive: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.VPN_DESIRED_ACTIVE] ?: false }
+    val autoStartOnBoot: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.AUTO_START_BOOT] ?: true }
+    val notificationsEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.NOTIFICATIONS_ENABLED] ?: true }
+    val blockAdultEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.BLOCK_ADULT_ENABLED] ?: true }
+    val hasPin: Flow<Boolean> = context.runsDataStore.data.map { !it[Keys.PIN_HASH].isNullOrBlank() }
+    val failedPinAttempts: Flow<Int> = context.runsDataStore.data.map { it[Keys.FAILED_PIN_ATTEMPTS] ?: 0 }
+    val focusEndEpochMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.FOCUS_END_EPOCH_MS] ?: 0L }
+    val focusDurationMin: Flow<Int> = context.runsDataStore.data.map { it[Keys.FOCUS_DURATION_MIN] ?: 25 }
+    val focusLabel: Flow<String> = context.runsDataStore.data.map { it[Keys.FOCUS_LABEL] ?: "Foco profundo" }
+    val mcpToken: Flow<String> = context.runsDataStore.data.map { it[Keys.MCP_TOKEN] ?: "" }
+    val overlayEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.OVERLAY_ENABLED] ?: false }
+    val overlaySizeDp: Flow<Int> = context.runsDataStore.data.map { it[Keys.OVERLAY_SIZE_DP] ?: 68 }
+    val onboardingCompleted: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
+    val selectedFocusTags: Flow<Set<String>> = context.runsDataStore.data.map { it[Keys.SELECTED_FOCUS_TAGS] ?: emptySet() }
+    val userName: Flow<String> = context.runsDataStore.data.map { it[Keys.USER_NAME] ?: "" }
+    val mascotName: Flow<String> = context.runsDataStore.data.map { (it[Keys.MASCOT_NAME] ?: "Runs").ifBlank { "Runs" } }
+    val dailyFocusGoalMinutes: Flow<Int> = context.runsDataStore.data.map { it[Keys.DAILY_FOCUS_GOAL_MIN] ?: 60 }
+    val primaryDistraction: Flow<String> = context.runsDataStore.data.map { it[Keys.PRIMARY_DISTRACTION] ?: "" }
+    val restoreOverlayOnBoot: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.RESTORE_OVERLAY_ON_BOOT] ?: true }
+    val bootNotifyEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.BOOT_NOTIFY_ENABLED] ?: true }
+    val updateSourceUrl: Flow<String> = context.runsDataStore.data.map { it[Keys.UPDATE_SOURCE_URL] ?: "" }
+    val autoCheckUpdates: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.AUTO_CHECK_UPDATES] ?: true }
+    val dismissedUpdateVersion: Flow<String> = context.runsDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
+    val lastUpdateCheckMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.LAST_UPDATE_CHECK_MS] ?: 0L }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
+    }
+
+    suspend fun setVpnDesiredActive(active: Boolean) {
+        context.runsDataStore.edit { it[Keys.VPN_DESIRED_ACTIVE] = active }
+    }
+
+    suspend fun setAutoStartOnBoot(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.AUTO_START_BOOT] = enabled }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setRestoreOverlayOnBoot(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.RESTORE_OVERLAY_ON_BOOT] = enabled }
+    }
+
+    suspend fun setBootNotifyEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.BOOT_NOTIFY_ENABLED] = enabled }
+    }
+
+    suspend fun setUpdateSourceUrl(url: String) {
+        context.runsDataStore.edit { it[Keys.UPDATE_SOURCE_URL] = url.trim().take(240) }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setDismissedUpdateVersion(version: String) {
+        context.runsDataStore.edit { it[Keys.DISMISSED_UPDATE_VERSION] = version.trim().take(40) }
+    }
+
+    suspend fun setLastUpdateCheckMs(epochMs: Long) {
+        context.runsDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = epochMs }
+    }
+
+    suspend fun setBlockAdultEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.BLOCK_ADULT_ENABLED] = enabled }
+    }
+
+    suspend fun savePinHash(hash: String, salt: String) {
+        context.runsDataStore.edit {
+            it[Keys.PIN_HASH] = hash
+            it[Keys.PIN_SALT] = salt
+            it[Keys.FAILED_PIN_ATTEMPTS] = 0
+        }
+    }
+
+    suspend fun clearPin() {
+        context.runsDataStore.edit {
+            it.remove(Keys.PIN_HASH)
+            it.remove(Keys.PIN_SALT)
+            it[Keys.FAILED_PIN_ATTEMPTS] = 0
+        }
+    }
+
+    suspend fun getPinCredentials(): Pair<String, String>? {
+        val prefs = context.runsDataStore.data.first()
+        val hash = prefs[Keys.PIN_HASH] ?: return null
+        val salt = prefs[Keys.PIN_SALT] ?: return null
+        return hash to salt
+    }
+
+    suspend fun setFailedPinAttempts(count: Int) {
+        context.runsDataStore.edit { it[Keys.FAILED_PIN_ATTEMPTS] = count }
+    }
+
+    suspend fun saveFocusSession(endEpochMs: Long, durationMin: Int, label: String) {
+        context.runsDataStore.edit {
+            it[Keys.FOCUS_END_EPOCH_MS] = endEpochMs
+            it[Keys.FOCUS_DURATION_MIN] = durationMin
+            it[Keys.FOCUS_LABEL] = label
+        }
+    }
+
+    suspend fun clearFocusSession() {
+        context.runsDataStore.edit { it[Keys.FOCUS_END_EPOCH_MS] = 0L }
+    }
+
+    suspend fun saveMcpToken(token: String) {
+        context.runsDataStore.edit { it[Keys.MCP_TOKEN] = token }
+    }
+
+    suspend fun revokeMcpToken() {
+        context.runsDataStore.edit { it.remove(Keys.MCP_TOKEN) }
+    }
+
+    suspend fun getMcpTokenSnapshot(): String {
+        return context.runsDataStore.data.first()[Keys.MCP_TOKEN] ?: ""
+    }
+
+    suspend fun setOverlayConfig(enabled: Boolean, sizeDp: Int? = null) {
+        context.runsDataStore.edit {
+            it[Keys.OVERLAY_ENABLED] = enabled
+            if (sizeDp != null) it[Keys.OVERLAY_SIZE_DP] = sizeDp.coerceIn(52, 96)
+        }
+    }
+
+    suspend fun isVpnDesiredActiveSnapshot(): Boolean {
+        return context.runsDataStore.data.first()[Keys.VPN_DESIRED_ACTIVE] ?: false
+    }
+
+    suspend fun isAutoStartOnBootSnapshot(): Boolean {
+        return context.runsDataStore.data.first()[Keys.AUTO_START_BOOT] ?: true
+    }
+
+    suspend fun getBootRestoreSnapshot(): BootRestorePrefs {
+        val p = context.runsDataStore.data.first()
+        return BootRestorePrefs(
+            autoStartOnBoot = p[Keys.AUTO_START_BOOT] ?: true,
+            vpnDesiredActive = p[Keys.VPN_DESIRED_ACTIVE] ?: false,
+            restoreOverlayOnBoot = p[Keys.RESTORE_OVERLAY_ON_BOOT] ?: true,
+            overlayEnabled = p[Keys.OVERLAY_ENABLED] ?: false,
+            overlaySizeDp = (p[Keys.OVERLAY_SIZE_DP] ?: 68).coerceIn(52, 96),
+            bootNotifyEnabled = p[Keys.BOOT_NOTIFY_ENABLED] ?: true,
+            notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true
+        )
+    }
+
+    suspend fun setUserName(name: String) {
+        context.runsDataStore.edit { it[Keys.USER_NAME] = name.trim().take(40) }
+    }
+
+    suspend fun setMascotName(name: String) {
+        val clean = name.trim().take(24).ifBlank { "Runs" }
+        context.runsDataStore.edit { it[Keys.MASCOT_NAME] = clean }
+    }
+
+    suspend fun setDailyFocusGoalMinutes(minutes: Int) {
+        context.runsDataStore.edit { it[Keys.DAILY_FOCUS_GOAL_MIN] = minutes.coerceIn(15, 360) }
+    }
+
+    suspend fun setPrimaryDistraction(distraction: String) {
+        context.runsDataStore.edit { it[Keys.PRIMARY_DISTRACTION] = distraction.trim().take(60) }
+    }
+
+    suspend fun completeOnboarding(
+        focusTags: Set<String>,
+        userName: String = "",
+        mascotName: String = "Runs",
+        dailyFocusGoalMinutes: Int = 60,
+        primaryDistraction: String = ""
+    ) {
+        context.runsDataStore.edit {
+            it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.SELECTED_FOCUS_TAGS] = focusTags
+            it[Keys.USER_NAME] = userName.trim().take(40)
+            it[Keys.MASCOT_NAME] = mascotName.trim().take(24).ifBlank { "Runs" }
+            it[Keys.DAILY_FOCUS_GOAL_MIN] = dailyFocusGoalMinutes.coerceIn(15, 360)
+            it[Keys.PRIMARY_DISTRACTION] = primaryDistraction.trim().take(60)
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.runsDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+}
+
+data class BootRestorePrefs(
+    val autoStartOnBoot: Boolean,
+    val vpnDesiredActive: Boolean,
+    val restoreOverlayOnBoot: Boolean,
+    val overlayEnabled: Boolean,
+    val overlaySizeDp: Int,
+    val bootNotifyEnabled: Boolean,
+    val notificationsEnabled: Boolean
+)
+

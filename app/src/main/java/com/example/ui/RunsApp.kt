@@ -1,0 +1,601 @@
+package com.example.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.local.ThemeMode
+import com.example.guardian.RunsDeviceAdminReceiver
+import com.example.guardian.RunsSystemAlerts
+import com.example.ui.components.CoachChatSheet
+import com.example.ui.components.LiquidGlassCapsuleBar
+import com.example.ui.components.NavCapsuleItem
+import com.example.ui.components.PinVerifyDialog
+import com.example.ui.components.PrivacySummarySheet
+import com.example.ui.components.RunsSymbols
+import com.example.ui.components.SetPinDialog
+import com.example.ui.components.UpdateAvailableDialog
+import com.example.update.AppUpdateChecker
+import com.example.ui.screens.HabitsScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ProgressScreen
+import com.example.ui.screens.ProtectionScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.MyApplicationTheme
+
+private enum class RunsRoute(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("home", "Início", RunsSymbols.HomeBold, RunsSymbols.Home),
+    PROTECTION("protection", "Proteção", RunsSymbols.ShieldHexBold, RunsSymbols.ShieldHex),
+    HABITS("habits", "Hábitos", RunsSymbols.HabitRingBold, RunsSymbols.HabitRing),
+    PROGRESS("progress", "Progresso", RunsSymbols.ProgressBarsBold, RunsSymbols.ProgressBars),
+    SETTINGS("settings", "Ajustes", RunsSymbols.SlidersBold, RunsSymbols.Sliders)
+}
+
+@Composable
+fun RunsApp(viewModel: RunsViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: RunsRoute.HOME.route
+
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDark = when (state.themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    var showCoachSheet by remember { mutableStateOf(false) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
+    var showPrivacySheet by remember { mutableStateOf(false) }
+    var habitsCreateTrigger by remember { mutableIntStateOf(0) }
+    var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
+    var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onVpnPermissionGranted(context)
+        }
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.refreshSystemState()
+    }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.refreshSystemState()
+        when {
+            RunsDeviceAdminReceiver.isActive(context) -> {
+                viewModel.postToast("Runs ativado como Admin do dispositivo.")
+            }
+            result.resultCode == Activity.RESULT_CANCELED -> {
+                viewModel.postToast("Ativação cancelada. Você pode permitir em Apps de administração do Android.")
+            }
+            else -> {
+                viewModel.postToast("Não foi possível ativar. Abrindo configurações de administração.")
+                RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
+            }
+        }
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.refreshSystemState()
+        }
+    }
+
+    LaunchedEffect(state.toastMessage) {
+        val msg = state.toastMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearToast()
+    }
+
+    fun guardWithPin(title: String, action: () -> Unit) {
+        if (state.hasPin) pendingPinAction = title to action else action()
+    }
+
+    fun requestToggleVpn() {
+        if (state.isVpnActive) {
+            guardWithPin("Confirmar pausa da VPN") { viewModel.stopVpn(context) }
+        } else {
+            val prepareIntent = VpnService.prepare(context)
+            if (prepareIntent != null) vpnPermissionLauncher.launch(prepareIntent)
+            else viewModel.onVpnPermissionGranted(context)
+        }
+    }
+
+    fun openUsageAccessSettings() {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun openOverlaySettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    fun openVpnSettings() {
+        if (!RunsSystemAlerts.openVpnSettings(context)) {
+            viewModel.postToast("Não foi possível abrir as configurações de VPN neste aparelho.")
+        }
+    }
+
+    fun openBatterySettings() {
+        if (!RunsSystemAlerts.openBatteryOptimizationSettings(context)) {
+            viewModel.postToast("Não foi possível abrir as configurações de bateria neste aparelho.")
+        }
+    }
+
+    fun openUpdateUrl(url: String) {
+        if (!AppUpdateChecker.isSafeHttpsUrl(url)) {
+            viewModel.postToast("Link de atualização inválido ou inseguro.")
+            return
+        }
+        val opened = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) {
+            viewModel.postToast("Não foi possível abrir o navegador para baixar a atualização.")
+        }
+    }
+
+    fun requestDeviceAdmin() {
+        if (!RunsDeviceAdminReceiver.isActive(context)) {
+            val launched = runCatching {
+                deviceAdminLauncher.launch(RunsDeviceAdminReceiver.buildActivationIntent(context))
+            }.isSuccess
+            if (!launched) {
+                val opened = RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
+                viewModel.postToast(
+                    if (opened) {
+                        "Ative o Runs manualmente em Apps de administração."
+                    } else {
+                        "Não foi possível abrir as configurações de administração neste aparelho."
+                    }
+                )
+            }
+        } else {
+            guardWithPin("Gerenciar Admin do dispositivo") {
+                val opened = RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
+                if (!opened) {
+                    viewModel.postToast("Não foi possível abrir a tela de Admin do dispositivo.")
+                }
+            }
+        }
+    }
+
+    fun navigateTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    LaunchedEffect(state.openUpdateConfigTrigger) {
+        if (state.openUpdateConfigTrigger > 0 && currentRoute != RunsRoute.SETTINGS.route) {
+            navigateTab(RunsRoute.SETTINGS.route)
+        }
+    }
+
+    val capsuleItems = remember {
+        RunsRoute.entries.map {
+            NavCapsuleItem(it.route, it.label, it.selectedIcon, it.unselectedIcon)
+        }
+    }
+
+    MyApplicationTheme(darkTheme = effectiveDark) {
+        if (!state.onboardingLoaded) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
+        } else if (!state.onboardingCompleted) {
+            OnboardingScreen(
+                initialTags = state.selectedFocusTags,
+                initialUserName = state.userName,
+                initialMascotName = state.mascotName,
+                initialDailyFocusMinutes = state.dailyFocusGoalMinutes,
+                initialPrimaryDistraction = state.primaryDistraction,
+                hasNotificationPermission = state.permissions.hasNotificationPermission,
+                hasVpnActive = state.isVpnActive,
+                hasUsageAccess = state.permissions.hasUsageAccess,
+                onRequestNotifications = ::requestNotificationPermission,
+                onRequestVpn = ::requestToggleVpn,
+                onOpenUsageAccess = ::openUsageAccessSettings,
+                onComplete = { tags, uName, mName, goalMin, distraction, bedStart, bedEnd, enableBed ->
+                    viewModel.completeOnboarding(
+                        selectedTags = tags,
+                        userName = uName,
+                        mascotName = mName,
+                        dailyFocusGoalMinutes = goalMin,
+                        primaryDistraction = distraction,
+                        bedtimeStartHour = bedStart,
+                        bedtimeEndHour = bedEnd,
+                        enableBedtime = enableBed,
+                        createDailyFocusGoal = true
+                    )
+                }
+            )
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useRail = maxWidth >= 600.dp
+
+                val actionIcon = when (currentRoute) {
+                    RunsRoute.HABITS.route -> RunsSymbols.PlusThin
+                    RunsRoute.PROTECTION.route -> RunsSymbols.PulseWave
+                    RunsRoute.SETTINGS.route -> RunsSymbols.SyncWaves
+                    else -> RunsSymbols.BubbleLines
+                }
+                val actionDesc = when (currentRoute) {
+                    RunsRoute.HABITS.route -> "Nova meta ou hábito"
+                    RunsRoute.PROTECTION.route -> "Alternar proteção VPN"
+                    RunsRoute.SETTINGS.route -> "Sincronizar Coach MCP"
+                    else -> "Abrir Coach MCP"
+                }
+                val onActionClick: () -> Unit = {
+                    when (currentRoute) {
+                        RunsRoute.HABITS.route -> habitsCreateTrigger++
+                        RunsRoute.PROTECTION.route -> requestToggleVpn()
+                        RunsRoute.SETTINGS.route -> viewModel.syncContextToCoach()
+                        else -> showCoachSheet = true
+                    }
+                }
+
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = if (useRail) 12.dp else 88.dp)
+                        )
+                    },
+                    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (useRail) {
+                                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    RunsRoute.entries.forEach { dest ->
+                                        val selected = currentRoute == dest.route
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateTab(dest.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = dest.label
+                                                )
+                                            },
+                                            label = { Text(dest.label, maxLines = 1) },
+                                            modifier = Modifier.testTag("rail_${dest.route}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = RunsRoute.HOME.route,
+                                    enterTransition = {
+                                        fadeIn(animationSpec = tween(220)) +
+                                            scaleIn(initialScale = 0.97f, animationSpec = tween(240))
+                                    },
+                                    exitTransition = {
+                                        fadeOut(animationSpec = tween(150))
+                                    },
+                                    popEnterTransition = {
+                                        fadeIn(animationSpec = tween(220)) +
+                                            scaleIn(initialScale = 0.97f, animationSpec = tween(240))
+                                    },
+                                    popExitTransition = {
+                                        fadeOut(animationSpec = tween(150))
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .widthIn(max = 720.dp)
+                                ) {
+                                    composable(RunsRoute.HOME.route) {
+                                        HomeScreen(
+                                            state = state,
+                                            onInteractMascot = viewModel::interactWithMascot,
+                                            onOpenCoach = { showCoachSheet = true },
+                                            onRequestToggleVpn = ::requestToggleVpn,
+                                            onStartQuickFocus = { viewModel.startFocusSession(25) },
+                                            onCancelFocus = { viewModel.cancelFocusSession() },
+                                            onToggleGoal = viewModel::toggleGoal,
+                                            onNavigateToHabits = { navigateTab(RunsRoute.HABITS.route) },
+                                            onNavigateToProtection = { navigateTab(RunsRoute.PROTECTION.route) },
+                                            onApproveConfirmation = { item ->
+                                                guardWithPin("Aprovar alteração MCP") { viewModel.approveConfirmation(item) }
+                                            },
+                                            onRejectConfirmation = viewModel::rejectConfirmation,
+                                            onTriggerOneTapUpdate = {
+                                                viewModel.triggerOneTapUpdate(context, ::openUpdateUrl)
+                                            },
+                                            onCancelApkDownload = viewModel::cancelApkDownload,
+                                            onDismissUpdateBanner = viewModel::dismissHomeUpdateBanner
+                                        )
+                                    }
+                                    composable(RunsRoute.PROTECTION.route) {
+                                        ProtectionScreen(
+                                            state = state,
+                                            onRequestToggleVpn = ::requestToggleVpn,
+                                            onAddDomain = { d, c -> viewModel.addDomain(context, d, c) },
+                                            onToggleDomain = { d ->
+                                                if (d.source == "sistema" && d.category == "adulto" && d.isEnabled) {
+                                                    guardWithPin("Desativar regra de proteção") { viewModel.toggleDomain(context, d) }
+                                                } else {
+                                                    viewModel.toggleDomain(context, d)
+                                                }
+                                            },
+                                            onDeleteDomain = { d ->
+                                                if (d.source == "sistema") {
+                                                    guardWithPin("Remover regra do sistema") { viewModel.deleteDomain(context, d) }
+                                                } else {
+                                                    viewModel.deleteDomain(context, d)
+                                                }
+                                            },
+                                            onAddKeyword = { k -> viewModel.addKeyword(context, k) },
+                                            onToggleKeyword = { k -> viewModel.toggleKeyword(context, k) },
+                                            onDeleteKeyword = { k -> viewModel.deleteKeyword(context, k) },
+                                            onSaveAppLimit = viewModel::saveAppLimit,
+                                            onDeleteAppLimit = viewModel::deleteAppLimit,
+                                            onAddSchedule = viewModel::addSchedule,
+                                            onToggleSchedule = viewModel::toggleSchedule,
+                                            onDeleteSchedule = viewModel::deleteSchedule,
+                                            onStartFocus = { min -> viewModel.startFocusSession(min) },
+                                            onCancelFocus = { viewModel.cancelFocusSession() },
+                                            onOpenUsageAccessSettings = ::openUsageAccessSettings,
+                                            onOpenPersistenceSettings = {
+                                                expandPersistenceTrigger++
+                                                navigateTab(RunsRoute.SETTINGS.route)
+                                            }
+                                        )
+                                    }
+                                    composable(RunsRoute.HABITS.route) {
+                                        HabitsScreen(
+                                            state = state,
+                                            openCreateTrigger = habitsCreateTrigger,
+                                            onAddGoal = viewModel::addGoal,
+                                            onToggleGoal = viewModel::toggleGoal,
+                                            onDeleteGoal = viewModel::deleteGoal,
+                                            onAddHabit = viewModel::addHabit,
+                                            onCheckInHabit = viewModel::checkInHabit,
+                                            onDeleteHabit = viewModel::deleteHabit
+                                        )
+                                    }
+                                    composable(RunsRoute.PROGRESS.route) {
+                                        ProgressScreen(
+                                            state = state,
+                                            onOpenUsageAccessSettings = ::openUsageAccessSettings
+                                        )
+                                    }
+                                    composable(RunsRoute.SETTINGS.route) {
+                                        SettingsScreen(
+                                            state = state,
+                                            expandPersistenceTrigger = expandPersistenceTrigger,
+                                            onSetThemeMode = viewModel::setThemeMode,
+                                            onPreviewEmotion = viewModel::previewEmotion,
+                                            onToggleArmsAndLegs = viewModel::toggleArmsAndLegs,
+                                            onToggleOverlay = { enabled ->
+                                                when {
+                                                    enabled && !state.permissions.hasOverlayPermission -> openOverlaySettings()
+                                                    !enabled -> guardWithPin("Desativar mascote flutuante") {
+                                                        viewModel.setOverlayEnabled(context, false)
+                                                    }
+                                                    else -> viewModel.setOverlayEnabled(context, true)
+                                                }
+                                            },
+                                            onOverlaySizeChange = { dp -> viewModel.setOverlaySize(context, dp) },
+                                            onToggleAutoStartBoot = { enabled ->
+                                                if (!enabled) {
+                                                    guardWithPin("Desativar início após reinício") {
+                                                        viewModel.setAutoStartOnBoot(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setAutoStartOnBoot(true)
+                                                }
+                                            },
+                                            onToggleRestoreOverlayBoot = { enabled ->
+                                                if (!enabled) {
+                                                    guardWithPin("Desativar mascote ao reiniciar") {
+                                                        viewModel.setRestoreOverlayOnBoot(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setRestoreOverlayOnBoot(true)
+                                                }
+                                            },
+                                            onToggleBootNotify = { enabled ->
+                                                if (!enabled) {
+                                                    guardWithPin("Desativar aviso de retomada") {
+                                                        viewModel.setBootNotifyEnabled(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setBootNotifyEnabled(true)
+                                                }
+                                            },
+                                            onToggleNotifications = viewModel::setNotificationsEnabled,
+                                            onRequestSetPin = { showSetPinDialog = true },
+                                            onRequestRemovePin = {
+                                                guardWithPin("Remover PIN de proteção") { viewModel.removePin() }
+                                            },
+                                            onConnectMcp = viewModel::connectMcpServer,
+                                            onDisconnectMcp = viewModel::disconnectAndRevokeMcp,
+                                            onSyncMcpContext = viewModel::syncContextToCoach,
+                                            onToggleMcpPermission = viewModel::toggleMcpPermission,
+                                            onToggleMcpConfirmation = viewModel::toggleMcpConfirmationRequired,
+                                            onClearAuditLogs = viewModel::clearAuditLogs,
+                                            onOpenUsageAccessSettings = ::openUsageAccessSettings,
+                                            onOpenOverlaySettings = ::openOverlaySettings,
+                                            onOpenVpnSettings = ::openVpnSettings,
+                                            onOpenBatterySettings = ::openBatterySettings,
+                                            onRequestDeviceAdmin = ::requestDeviceAdmin,
+                                            onSaveUpdateSource = viewModel::saveUpdateSourceUrl,
+                                            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                            onTriggerOneTapUpdate = {
+                                                viewModel.triggerOneTapUpdate(context, ::openUpdateUrl)
+                                            },
+                                            onCancelApkDownload = viewModel::cancelApkDownload,
+                                            onUpdateUserName = viewModel::updateUserName,
+                                            onUpdateMascotName = viewModel::updateMascotName,
+                                            onUpdateDailyFocusGoal = viewModel::updateDailyFocusGoalMinutes,
+                                            onReopenOnboarding = viewModel::reopenOnboarding,
+                                            onOpenPrivacySummary = { showPrivacySheet = true }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Barra Inferior Flutuante Liquid Glass + Botão Circular Separado
+                        if (!useRail) {
+                            LiquidGlassCapsuleBar(
+                                items = capsuleItems,
+                                currentRoute = currentRoute,
+                                onSelect = ::navigateTab,
+                                actionIcon = actionIcon,
+                                actionContentDescription = actionDesc,
+                                onActionClick = onActionClick,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
+                    }
+                }
+
+                if (showCoachSheet) {
+                    CoachChatSheet(
+                        connection = state.coachConnection,
+                        messages = state.coachMessages,
+                        isBusy = state.isMcpBusy,
+                        mascotName = state.mascotName,
+                        onSendMessage = viewModel::sendMessageToCoach,
+                        onSyncContext = viewModel::syncContextToCoach,
+                        onDismiss = { showCoachSheet = false }
+                    )
+                }
+
+                if (showPrivacySheet) {
+                    PrivacySummarySheet(onDismiss = { showPrivacySheet = false })
+                }
+
+                if (showSetPinDialog) {
+                    SetPinDialog(
+                        onSave = viewModel::setNewPin,
+                        onDismiss = { showSetPinDialog = false }
+                    )
+                }
+
+                val activeUpdate = state.availableUpdate
+                if (state.showUpdateDialog && activeUpdate != null) {
+                    UpdateAvailableDialog(
+                        update = activeUpdate,
+                        currentVersionName = state.currentVersionName,
+                        onDownload = {
+                            viewModel.triggerOneTapUpdate(context, ::openUpdateUrl)
+                        },
+                        onLater = viewModel::dismissUpdateDialog,
+                        onIgnoreVersion = viewModel::ignoreAvailableUpdate
+                    )
+                }
+
+                pendingPinAction?.let { (title, action) ->
+                    PinVerifyDialog(
+                        title = title,
+                        description = "Digite seu PIN de proteção para autorizar esta alteração.",
+                        onVerify = viewModel::verifyPin,
+                        onSuccess = {
+                            pendingPinAction = null
+                            action()
+                        },
+                        onDismiss = { pendingPinAction = null }
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Runs</string>
+    <string name="notification_channel_protection_name">Proteção Runs</string>
+    <string name="notification_channel_protection_desc">Status em tempo real da VPN DNS local e alertas de proteção.</string>
+    <string name="notification_channel_coach_name">Coach MCP &amp; Mascote</string>
+    <string name="notification_channel_coach_desc">Mensagens de coaching, lembretes de foco e celebrações do Runs.</string>
+    <string name="device_admin_label">Runs — Proteção de Disciplina</string>
+    <string name="device_admin_description">Opcional: dificulta a desativação acidental do Runs. Pode ser revogado a qualquer momento nas configurações do Android.</string>
+    <string name="vpn_notification_title">Proteção Runs ativa</string>
+    <string name="vpn_notification_text">Filtrando domínios localmente (offline-first).</string>
+    <string name="overlay_notification_title">Mascote Runs ativo</string>
+    <string name="overlay_notification_text">Toque para retornar ao aplicativo Runs.</string>
+    <string name="error_invalid_domain">Informe um domínio válido (ex.: exemplo.com).</string>
+    <string name="error_invalid_pin">O PIN deve ter entre 4 e 6 dígitos numéricos.</string>
+    <string name="error_pin_mismatch">Os PINs informados não coincidem.</string>
+    <string name="error_pin_wrong">PIN incorreto. Tentativa registrada.</string>
+    <string name="error_empty_title">Digite um título antes de salvar.</string>
+    <string name="error_invalid_mcp_url">Informe uma URL HTTPS válida para o servidor MCP.</string>
+</resources>
