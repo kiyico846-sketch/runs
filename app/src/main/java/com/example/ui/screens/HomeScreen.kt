@@ -91,24 +91,26 @@ fun HomeScreen(
         colors = listOf(
             RunsTheme.colors.heroTop,
             RunsTheme.colors.heroMid,
-            if (isDark) Color(0xFF000000) else Color(0xFF7BC8FF)
+            if (isDark) Color(0xFF000000) else Color(0xFF4FB6FF)
         )
     )
+    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 114.dp)
+        contentPadding = PaddingValues(bottom = 112.dp + navBottomInset)
     ) {
-        // Cabeçalho Atmosférico Apple + Faixa Semanal de 7 Dias
+        // Cabeçalho Atmosférico Apple edge-to-edge + Faixa Semanal em Cápsulas
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBrush)
+                    .statusBarsPadding()
                     .padding(horizontal = 18.dp)
-                    .padding(top = 14.dp, bottom = 30.dp)
+                    .padding(top = 8.dp, bottom = 26.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -118,14 +120,21 @@ fun HomeScreen(
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
                             text = greeting.uppercase(),
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
-                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.7.sp
+                            ),
+                            color = Color.White.copy(alpha = 0.84f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = state.mascotName.ifBlank { "Runs" },
-                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 28.sp,
+                                lineHeight = 32.sp
+                            ),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -139,11 +148,11 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 WeeklyDateStrip(onBlueHeader = true)
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -153,24 +162,25 @@ fun HomeScreen(
                     Column {
                         Text(
                             text = "Hoje",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.76f)
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White.copy(alpha = 0.84f)
                         )
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "$completedToday",
                                 style = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = 44.sp,
-                                    lineHeight = 46.sp,
+                                    fontSize = 40.sp,
+                                    lineHeight = 42.sp,
+                                    fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = "tnum"
                                 ),
                                 color = Color.White
                             )
                             Text(
                                 text = if (todayGoals.size == 1) "meta concluída" else "metas concluídas",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.padding(bottom = 7.dp)
                             )
                         }
                     }
@@ -189,7 +199,7 @@ fun HomeScreen(
                             .testTag("home_vpn_status_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -197,42 +207,42 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (state.isVpnActive) Color(0xFF18A558) else Color.White.copy(alpha = 0.8f))
+                                    .background(if (state.isVpnActive) Color(0xFF18A558) else Color.White.copy(alpha = 0.85f))
                             )
                             Text(
                                 text = if (state.isVpnActive) "Ativo" else "Offline",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (state.isVpnActive) Color(0xFF106B38) else Color.White
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Indicador translúcido da meta diária de foco escolhida no onboarding
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f)),
+                    color = Color.White.copy(alpha = 0.16f),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "Meta diária",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.86f)
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White.copy(alpha = 0.90f)
                         )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.22f))
+                                .background(Color.White.copy(alpha = 0.24f))
                         ) {
                             Box(
                                 modifier = Modifier
@@ -244,13 +254,16 @@ fun HomeScreen(
                         }
                         Text(
                             text = "${state.focusMinutesToday}/${goalMinutes}m",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = Color.White
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // 3 Mini Métricas horizontais estilo cabeçalho Apple
                 Row(
@@ -263,7 +276,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f).clickable(onClick = onNavigateToProtection)
                     )
                     VerticalDivider(
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.height(30.dp),
                         color = Color.White.copy(alpha = 0.22f)
                     )
                     HeaderStatItem(
@@ -272,7 +285,7 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f).clickable(onClick = if (activeFocus) onCancelFocus else onStartQuickFocus)
                     )
                     VerticalDivider(
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.height(30.dp),
                         color = Color.White.copy(alpha = 0.22f)
                     )
                     HeaderStatItem(
@@ -289,12 +302,12 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = (-18).dp)
-                    .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .offset(y = (-16).dp)
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .background(MaterialTheme.colorScheme.background)
                     .padding(horizontal = 16.dp)
-                    .padding(top = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 val dlState = state.downloadState
                 val availableUpdate = state.availableUpdate
@@ -466,8 +479,8 @@ fun HomeScreen(
                 RunsCard(
                     modifier = Modifier.runsStaggeredEntrance(0),
                     containerColor = MaterialTheme.colorScheme.surface,
-                    borderColor = state.mascotEmotion.ringColor.copy(alpha = if (isDark) 0.34f else 0.26f),
-                    contentPadding = PaddingValues(18.dp)
+                    borderColor = if (isDark) state.mascotEmotion.ringColor.copy(alpha = 0.30f) else RunsTheme.colors.border,
+                    contentPadding = PaddingValues(15.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -487,12 +500,12 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(210.dp)
+                                .size(188.dp)
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
@@ -504,7 +517,7 @@ fun HomeScreen(
                         )
                         RunsMascot(
                             emotion = state.mascotEmotion,
-                            size = 182.dp,
+                            size = 162.dp,
                             showArmsAndLegs = state.showArmsAndLegs,
                             onTap = {
                                 haptics.tap()
@@ -519,7 +532,7 @@ fun HomeScreen(
                         label = "mascot_bubble"
                     ) { text ->
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(0.6.dp, RunsTheme.colors.border),
                             modifier = Modifier.fillMaxWidth()
@@ -528,12 +541,12 @@ fun HomeScreen(
                                 text = text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -547,7 +560,7 @@ fun HomeScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                                 .testTag("home_focus_button")
                         ) {
                             Icon(
@@ -558,7 +571,10 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (activeFocus) formatSecondsMmSs(state.focusRemainingSeconds) else "Foco 25m",
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -566,9 +582,13 @@ fun HomeScreen(
                         FilledTonalButton(
                             onClick = onOpenCoach,
                             shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = RunsTheme.colors.coachContainer,
+                                contentColor = RunsTheme.colors.coach
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                                 .testTag("home_open_coach_button")
                         ) {
                             Icon(
@@ -577,7 +597,12 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Coach MCP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Coach MCP",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

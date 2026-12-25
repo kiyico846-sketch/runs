@@ -42,9 +42,9 @@ val RunsEmeraldContainerDark = Color(0xFF0E2B18)
 val RunsEmeraldContainerLight = Color(0xFFDDF8E6)
 
 val RunsIndigo = Color(0xFF7C7AFF)
-val RunsIndigoDark = Color(0xFF5E5CE6)
+val RunsIndigoDark = Color(0xFF474982)
 val RunsIndigoContainerDark = Color(0xFF1D1C3A)
-val RunsIndigoContainerLight = Color(0xFFECEBFF)
+val RunsIndigoContainerLight = Color(0xFFEEF0FF)
 
 val RunsAmber = Color(0xFFFF9F0A)
 val RunsAmberDark = Color(0xFFD97706)
@@ -58,7 +58,7 @@ val RunsCoralContainerLight = Color(0xFFFFE5E3)
 
 // Gradientes Atmosféricos de Cabeçalho
 val HeroBlueTopLight = Color(0xFF007AFF)
-val HeroBlueMidLight = Color(0xFF2FA3FF)
+val HeroBlueMidLight = Color(0xFF1E97FF)
 val HeroBlueTopDark = Color(0xFF0A1D36)
 val HeroBlueMidDark = Color(0xFF060E1B)
 

@@ -64,11 +64,14 @@ fun ProtectionScreen(
         1f - (state.focusRemainingSeconds.toFloat() / totalFocusSec.toFloat())
     } else 0f
 
+    val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = 114.dp),
+        contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {

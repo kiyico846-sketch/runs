@@ -273,9 +273,9 @@ fun LiquidGlassCapsuleBar(
     // Cores calibradas para o vidro translúcido e os ícones dual-layer
     val baseGlassBrush = Brush.verticalGradient(
         if (isDark) {
-            listOf(Color(0xD6222633), Color(0xBD151822), Color(0xCF1C202C))
+            listOf(Color(0xEB222633), Color(0xDD151822), Color(0xE81C202C))
         } else {
-            listOf(Color(0xC9FFFFFF), Color(0xA6FFFFFF), Color(0xBAFFFFFF))
+            listOf(Color(0xEBFFFFFF), Color(0xDBFFFFFF), Color(0xE6FFFFFF))
         }
     )
     val baseSpecularRingBrush = Brush.verticalGradient(
@@ -874,46 +874,57 @@ fun WeeklyDateStrip(
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         days.forEach { (label, num, isToday) ->
-            val textColor = when {
+            val pillBg = when {
+                isToday && onBlueHeader -> Color.White
+                isToday -> MaterialTheme.colorScheme.primary
+                onBlueHeader -> Color.White.copy(alpha = 0.14f)
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+            }
+            val dayLabelColor = when {
+                isToday && onBlueHeader -> MaterialTheme.colorScheme.primary
+                isToday -> Color.White.copy(alpha = 0.90f)
+                onBlueHeader -> Color.White.copy(alpha = 0.80f)
+                else -> RunsTheme.colors.textTertiary
+            }
+            val dayNumColor = when {
                 isToday && onBlueHeader -> MaterialTheme.colorScheme.primary
                 isToday -> Color.White
-                onBlueHeader -> Color.White.copy(alpha = 0.85f)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                onBlueHeader -> Color.White
+                else -> MaterialTheme.colorScheme.onSurface
             }
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(pillBg),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
-                    color = if (onBlueHeader) Color.White.copy(alpha = 0.72f) else RunsTheme.colors.textTertiary
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                        letterSpacing = 0.25.sp
+                    ),
+                    color = dayLabelColor,
+                    maxLines = 1
                 )
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isToday && onBlueHeader -> Color.White
-                                isToday -> MaterialTheme.colorScheme.primary
-                                else -> Color.Transparent
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = num.toString(),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = textColor
-                    )
-                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = num.toString(),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.sp,
+                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = dayNumColor,
+                    maxLines = 1
+                )
             }
         }
     }

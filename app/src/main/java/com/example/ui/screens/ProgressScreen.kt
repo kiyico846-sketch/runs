@@ -82,11 +82,13 @@ fun ProgressScreen(
         )
     )
 
+    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 114.dp)
+        contentPadding = PaddingValues(bottom = 112.dp + navBottomInset)
     ) {
         // Cabeçalho Atmosférico em destaque (Progresso como vitrine de produtividade)
         item {
@@ -94,8 +96,9 @@ fun ProgressScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(heroBrush)
+                    .statusBarsPadding()
                     .padding(horizontal = 18.dp)
-                    .padding(top = 14.dp, bottom = 32.dp)
+                    .padding(top = 10.dp, bottom = 32.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

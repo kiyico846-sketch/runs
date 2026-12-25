@@ -13,30 +13,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import android.view.Window
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -260,6 +252,18 @@ fun RunsApp(viewModel: RunsViewModel) {
     }
 
     MyApplicationTheme(darkTheme = effectiveDark) {
+        val view = LocalView.current
+        val hasBlueTopHeader = currentRoute == RunsRoute.HOME.route || currentRoute == RunsRoute.PROGRESS.route
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !effectiveDark && !(state.onboardingCompleted && hasBlueTopHeader)
+                    controller.isAppearanceLightNavigationBars = !effectiveDark
+                }
+            }
+        }
         if (!state.onboardingLoaded) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         } else if (!state.onboardingCompleted) {
@@ -319,10 +323,12 @@ fun RunsApp(viewModel: RunsViewModel) {
                     snackbarHost = {
                         SnackbarHost(
                             hostState = snackbarHostState,
-                            modifier = Modifier.padding(bottom = if (useRail) 12.dp else 88.dp)
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = if (useRail) 12.dp else 88.dp)
                         )
                     },
-                    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
                 ) { innerPadding ->
                     Box(
                         modifier = Modifier
@@ -331,7 +337,10 @@ fun RunsApp(viewModel: RunsViewModel) {
                     ) {
                         Row(modifier = Modifier.fillMaxSize()) {
                             if (useRail) {
-                                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.statusBarsPadding()
+                                ) {
                                     Spacer(modifier = Modifier.height(16.dp))
                                     RunsRoute.entries.forEach { dest ->
                                         val selected = currentRoute == dest.route
@@ -532,8 +541,26 @@ fun RunsApp(viewModel: RunsViewModel) {
                             }
                         }
 
-                        // Barra Inferior Flutuante Liquid Glass + Botão Circular Separado
+                        // Barra Inferior Flutuante Liquid Glass + Botão Circular Separado + Fade de leitura
                         if (!useRail) {
+                            val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                            val scrimBg = MaterialTheme.colorScheme.background
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(100.dp + navBottomInset)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Transparent,
+                                                0.36f to scrimBg.copy(alpha = 0.86f),
+                                                0.72f to scrimBg.copy(alpha = 0.98f),
+                                                1.0f to scrimBg
+                                            )
+                                        )
+                                    )
+                            )
                             LiquidGlassCapsuleBar(
                                 items = capsuleItems,
                                 currentRoute = currentRoute,
