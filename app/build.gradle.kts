@@ -21,7 +21,11 @@ android {
 
     val defaultUpdateRepo = (project.findProperty("RUNS_UPDATE_REPO")
       ?: System.getenv("RUNS_UPDATE_REPO")
-      ?: "").toString().trim().replace("\"", "\\\"")
+      ?: "kiyico846-sketch/runs")
+      .toString()
+      .trim()
+      .ifEmpty { "kiyico846-sketch/runs" }
+      .replace("\"", "\\\"")
     buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"$defaultUpdateRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

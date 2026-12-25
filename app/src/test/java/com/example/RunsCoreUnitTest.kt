@@ -67,6 +67,14 @@ class RunsCoreUnitTest {
             "https://example.com/runs/update.json",
             AppUpdateChecker.resolveSourceUrl("https://example.com/runs/update.json")
         )
+        assertEquals(
+            "https://api.github.com/repos/kiyico846-sketch/runs/releases/latest",
+            AppUpdateChecker.resolveSourceUrl("https://github.com/kiyico846-sketch/runs")
+        )
+        assertEquals(
+            "https://api.github.com/repos/kiyico846-sketch/runs/releases/latest",
+            AppUpdateChecker.resolveSourceUrl("kiyico846-sketch/runs")
+        )
         assertNull(AppUpdateChecker.resolveSourceUrl("http://example.com/update.json"))
         assertNull(AppUpdateChecker.resolveSourceUrl("not a url"))
     }
