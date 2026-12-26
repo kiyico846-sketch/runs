@@ -1116,6 +1116,7 @@ fun FocusArcGauge(
 fun MascotGlassCardCarousel(
     selectedEmotion: MascotEmotion,
     showArmsAndLegs: Boolean,
+    visualStyle: com.example.mascot.MascotVisualStyle = com.example.mascot.MascotVisualStyle.AURA_GLASS,
     onSelectEmotion: (MascotEmotion) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1158,7 +1159,8 @@ fun MascotGlassCardCarousel(
                     RunsMascot(
                         emotion = emotion,
                         size = 64.dp,
-                        showArmsAndLegs = showArmsAndLegs
+                        showArmsAndLegs = showArmsAndLegs,
+                        visualStyle = visualStyle
                     )
                     Text(
                         text = emotion.labelPt,

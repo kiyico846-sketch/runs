@@ -161,18 +161,17 @@ export function renderConsentPage(props: ConsentPageProps): string {
   <main class="card">
     <span class="badge">Runs · OAuth 2.1</span>
     <h1>Ligar ${safeClientName} à tua conta Runs</h1>
-    <p>Este agente pede acesso <strong>apenas de leitura</strong> aos teus dados sincronizados no Firebase. Não poderá criar, alterar nem apagar registos.</p>
+    <p>Este agente pede acesso aos teus dados sincronizados no Firebase e, quando autorizado com <code>agent:write</code>, controlo do mascote/coach em segundo plano.</p>
 
     <div class="info-box">
       <div><strong>Cliente:</strong> ${safeClientName}</div>
       <div><strong>Destino OAuth:</strong> ${safeRedirectOrigin}</div>
       <div><strong>Âmbito:</strong> <code>${safeScope}</code></div>
       <ul>
-        <li>Perfil, mascote e janela de sono</li>
-        <li>Metas, hábitos e check-ins</li>
-        <li>Sessões de foco e resumos de progresso</li>
-        <li>Restrições e horários configurados</li>
-        <li>Histórico de mensagens e comandos MCP</li>
+        <li>Perfil, mascote e janela de sono (leitura)</li>
+        <li>Metas, hábitos, foco e horários (leitura)</li>
+        <li>Mudar humor, piscar/sorrir e mostrar balões no mascote</li>
+        <li>Disparar avisos de infração e criar metas/restrições (sem apagar regras)</li>
       </ul>
     </div>
 

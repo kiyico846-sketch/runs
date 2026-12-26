@@ -285,4 +285,63 @@ class RunsCoreUnitTest {
             RunsRepository.extractSpecificUrlPattern("https://pornhub.com/", "pornhub.com")
         )
     }
+
+    @Test
+    fun mascot_stylesExpressionsContrastAndInfractionWakeRules() {
+        assertEquals(
+            com.example.mascot.MascotVisualStyle.AIMO_FLAT,
+            com.example.mascot.MascotVisualStyle.fromKey("aimo_flat")
+        )
+        assertEquals(
+            com.example.mascot.MascotVisualStyle.AURA_GLASS,
+            com.example.mascot.MascotVisualStyle.fromKey("unknown_style")
+        )
+
+        assertEquals(
+            com.example.mascot.MascotExpression.ALERT_PULSE,
+            com.example.mascot.MascotExpression.fromKey("alert_pulse")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.SMILE,
+            com.example.mascot.MascotExpression.fromKey("SMILE")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.NONE,
+            com.example.mascot.MascotExpression.fromKey("invalid")
+        )
+
+        // Bright body gets dark ink eyes; dark body gets soft white eyes
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF10131A),
+            com.example.mascot.aimoContrastEyeColor(androidx.compose.ui.graphics.Color(0xFFFDF066))
+        )
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFF6F7FB),
+            com.example.mascot.aimoContrastEyeColor(androidx.compose.ui.graphics.Color(0xFF050608))
+        )
+
+        // Urgent / infraction events wake the floating overlay automatically
+        assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("APP_BLOCKED", "SUSPEITO"))
+        assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("REMOTE_ALERT", "ALERTA"))
+        assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("BEDTIME_STARTED", "DORMINDO"))
+        assertFalse(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("INTERACTION_TAP", "FELIZ"))
+
+        // Event-to-expression mapping
+        assertEquals(
+            com.example.mascot.MascotExpression.ALERT_PULSE,
+            com.example.mascot.MascotStateMachine.expressionForEvent("DOMAIN_BLOCKED", "SUSPEITO")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.SMILE,
+            com.example.mascot.MascotStateMachine.expressionForEvent("GOAL_COMPLETED", "CELEBRANDO")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.WINK,
+            com.example.mascot.MascotStateMachine.expressionForEvent("INTERACTION_TAP", "CURIOSO")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.WAVE,
+            com.example.mascot.MascotStateMachine.expressionForEvent("COACH_MESSAGE_RECEIVED", "FALANDO")
+        )
+    }
 }

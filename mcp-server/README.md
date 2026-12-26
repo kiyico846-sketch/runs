@@ -11,12 +11,12 @@ Servidor MCP remoto compatível com **Streamable HTTP** (`/mcp`), alojável no *
 - **Sem bypass de `firestore.rules`:** `firebase-admin/auth` (via Application Default Credentials do Cloud Run, sem chave privada JSON) é usado apenas para verificar criptograficamente os Firebase ID Tokens. As leituras no Firestore usam a **Firestore REST API** com o próprio ID Token do utilizador autenticado contra a base nomeada `ai-studio-android-runs-a875f726-0ad8-4506-bfa8-3f585149c38d`, garantindo cumprimento nativo de `request.auth.uid == userId`.
 - **Sem tokens na URL:** Tokens na query string (`?token=`, `?access_token=`, etc.) são rejeitados com HTTP `400`.
 - **Encriptação autenticada:** Códigos e tokens OAuth usam `AES-256-GCM` com chave lida de `OAUTH_TOKEN_SECRET` (Google Secret Manager).
-- **Apenas leitura:** Nenhuma ferramenta permite criar, alterar ou apagar registos.
+- **Apenas leitura no `/mcp` e escrita protegida no `/v1/agent`:** O endpoint `/mcp` mantém todas as 10 ferramentas apenas de leitura (`mcp:read`). O controlo em segundo plano do mascote e ações do Coach estão disponíveis na API REST `/v1/agent/...` com escopo dedicado `agent:write`, continuando a respeitar integralmente as `firestore.rules` (sem apagar restrições).
 - **Registos limpos:** O logger oculta automaticamente tokens, cabeçalhos `Authorization`, segredos e e-mails.
 
 ---
 
-## Ferramentas MCP Disponíveis (10 — Apenas Leitura)
+## Ferramentas MCP Disponíveis (10 — Apenas Leitura, escopo `mcp:read`)
 
 | Ferramenta | Fonte no Firestore (`/users/{uid}/...`) |
 | :--- | :--- |
@@ -30,6 +30,23 @@ Servidor MCP remoto compatível com **Streamable HTTP** (`/mcp`), alojável no *
 | `list_restrictions` | `restrictions` |
 | `list_schedules` | `schedules` |
 | `list_mcp_activity` | `mcp_messages` e/ou `coach_commands` |
+
+---
+
+## API REST Direta do Agente Coach (`/v1/agent/...`)
+
+Permite que um agente externo assuma o papel do Coach Runs em segundo plano através do mascote sobreposto (acordando-o automaticamente mesmo quando oculto em outros apps):
+
+| Método | Endpoint | Escopo | Descrição |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/v1/agent/context?recentDays=7` | `mcp:read` | Lê perfil, metas, hábitos, foco, restrições e horários |
+| `GET` | `/v1/agent/mascot` | `mcp:read` | Lê estado e últimas mensagens/comandos do mascote |
+| `POST` | `/v1/agent/mascot/mood` | `agent:write` | Muda humor (`11` emoções) e expressão (`none`, `blink`, `smile`, `wink`, `wave`, `alert_pulse`), com balão opcional |
+| `POST` | `/v1/agent/mascot/message` | `agent:write` | Grava em `mcp_messages` e exibe balão curto no mascote sobreposto |
+| `POST` | `/v1/agent/mascot/alert` | `agent:write` | Dispara aviso (`TRIGGER_WARNING`) ou bloqueio imediato (`BLOCK_NOW`) com pulso de alerta |
+| `POST` | `/v1/agent/actions` | `agent:write` | Executa ações: `START_FOCUS`, `TRIGGER_SLEEP`, `ADD_GOAL`, `ADD_RESTRICTION` |
+
+> Todas as chamadas exigem `Authorization: Bearer <access_token>`. Tokens apenas com `mcp:read` recebem `403 insufficient_scope` nos endpoints `POST`.
 
 ---
 

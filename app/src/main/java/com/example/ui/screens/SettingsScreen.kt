@@ -26,6 +26,8 @@ import com.example.R
 import com.example.data.local.CoachPermissionEntity
 import com.example.data.local.ThemeMode
 import com.example.mascot.MascotEmotion
+import com.example.mascot.MascotExpression
+import com.example.mascot.MascotVisualStyle
 import com.example.ui.RunsUiState
 import com.example.ui.UpdateDownloadState
 import com.example.ui.components.*
@@ -40,9 +42,12 @@ fun SettingsScreen(
     expandPersistenceTrigger: Int = 0,
     onSetThemeMode: (ThemeMode) -> Unit,
     onPreviewEmotion: (MascotEmotion) -> Unit,
+    onSetMascotVisualStyle: (MascotVisualStyle) -> Unit = {},
+    onTriggerMascotExpression: (MascotExpression) -> Unit = {},
     onToggleArmsAndLegs: () -> Unit,
     onToggleOverlay: (Boolean) -> Unit,
     onOverlaySizeChange: (Int) -> Unit,
+    onSetOverlayAutoHide: (Boolean, Int?) -> Unit = { _, _ -> },
     onToggleAutoStartBoot: (Boolean) -> Unit,
     onToggleRestoreOverlayBoot: (Boolean) -> Unit,
     onToggleBootNotify: (Boolean) -> Unit,
@@ -337,6 +342,70 @@ fun SettingsScreen(
                     }
                 }
                 InsetDivider()
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SettingsIconBadge(RunsSymbols.StreakSpark, state.mascotEmotion.ringColor)
+                        Column {
+                            Text("Estilo visual do mascote", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = state.mascotVisualStyle.subtitlePt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        MascotVisualStyle.entries.forEachIndexed { idx, style ->
+                            SegmentedButton(
+                                selected = state.mascotVisualStyle == style,
+                                onClick = {
+                                    haptics.tick()
+                                    onSetMascotVisualStyle(style)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = MascotVisualStyle.entries.size),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mascot_style_${style.name.lowercase()}")
+                            ) {
+                                Text(style.labelPt, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val quickExprs = listOf(
+                            MascotExpression.BLINK to "Piscar",
+                            MascotExpression.SMILE to "Sorrir",
+                            MascotExpression.WINK to "Piscadela",
+                            MascotExpression.ALERT_PULSE to "Alerta"
+                        )
+                        quickExprs.forEach { (expr, label) ->
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onTriggerMascotExpression(expr)
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mascot_expr_${expr.key}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                InsetDivider()
                 CollapsibleHeaderRow(
                     icon = RunsSymbols.SmileArc,
                     badgeColor = Color(0xFF0FB5B0),
@@ -350,6 +419,7 @@ fun SettingsScreen(
                         MascotGlassCardCarousel(
                             selectedEmotion = state.mascotEmotion,
                             showArmsAndLegs = state.showArmsAndLegs,
+                            visualStyle = state.mascotVisualStyle,
                             onSelectEmotion = onPreviewEmotion
                         )
                     }
@@ -369,7 +439,7 @@ fun SettingsScreen(
                     badgeColor = RunsTheme.colors.warning,
                     title = "Mascote flutuante",
                     subtitle = if (state.permissions.hasOverlayPermission) {
-                        "Acompanha você sobre outros apps."
+                        "Acompanha você sobre outros apps e reaparece em alertas."
                     } else {
                         "Requer permissão 'Sobrepor a outros apps'."
                     },
@@ -377,17 +447,65 @@ fun SettingsScreen(
                     onCheckedChange = onToggleOverlay
                 )
                 AnimatedVisibility(visible = state.overlayEnabled) {
-                    Column(modifier = Modifier.padding(start = 58.dp, end = 16.dp, bottom = 10.dp)) {
-                        Text(
-                            text = "Tamanho flutuante: ${state.overlaySizeDp} dp",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = state.overlaySizeDp.toFloat(),
-                            onValueChange = { onOverlaySizeChange(it.toInt()) },
-                            valueRange = 52f..96f
-                        )
+                    Column(
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(start = 42.dp)) {
+                            Text(
+                                text = "Tamanho flutuante: ${state.overlaySizeDp} dp",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = state.overlaySizeDp.toFloat(),
+                                onValueChange = { onOverlaySizeChange(it.toInt()) },
+                                valueRange = 52f..96f,
+                                modifier = Modifier.testTag("overlay_size_slider")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 42.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Ocultar automaticamente em outros apps",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Desaparece suavemente e volta em infrações ou mensagens do coach.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = state.overlayAutoHideEnabled,
+                                onCheckedChange = { enabled ->
+                                    haptics.tick()
+                                    onSetOverlayAutoHide(enabled, state.overlayAutoHideSeconds)
+                                },
+                                modifier = Modifier.testTag("overlay_auto_hide_switch")
+                            )
+                        }
+                        AnimatedVisibility(visible = state.overlayAutoHideEnabled) {
+                            Column(modifier = Modifier.padding(start = 42.dp)) {
+                                Text(
+                                    text = "Ocultar após ${state.overlayAutoHideSeconds} s de inatividade",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Slider(
+                                    value = state.overlayAutoHideSeconds.toFloat(),
+                                    onValueChange = { onSetOverlayAutoHide(true, it.toInt()) },
+                                    valueRange = 4f..30f,
+                                    modifier = Modifier.testTag("overlay_auto_hide_seconds_slider")
+                                )
+                            }
+                        }
                     }
                 }
             }

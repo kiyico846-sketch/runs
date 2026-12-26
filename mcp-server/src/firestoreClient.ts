@@ -445,3 +445,201 @@ export class FirestoreRestReader implements RunsDataReader {
     });
   }
 }
+
+export interface CreateCoachCommandInput {
+  actionType: string;
+  actionTitle: string;
+  payloadJson: string;
+  status?: "PENDENTE";
+}
+
+export interface CreateMcpMessageInput {
+  sender: "user" | "coach" | "system";
+  content: string;
+  sourceAgent: string;
+}
+
+export interface CreateGoalInput {
+  title: string;
+  description: string;
+  frequency: "diaria" | "semanal";
+}
+
+export interface CreateRestrictionInput {
+  kind: "domain" | "keyword" | "app_limit";
+  target: string;
+  category: string;
+  source: string;
+  enabled: boolean;
+  dailyLimitMinutes: number;
+}
+
+export interface RunsDataWriter {
+  createCoachCommand(ctx: FirestoreUserContext, input: CreateCoachCommandInput): Promise<CoachCommandRecord>;
+  createMcpMessage(ctx: FirestoreUserContext, input: CreateMcpMessageInput): Promise<McpMessageRecord>;
+  createGoal(ctx: FirestoreUserContext, input: CreateGoalInput): Promise<GoalRecord>;
+  createRestriction(ctx: FirestoreUserContext, input: CreateRestrictionInput): Promise<RestrictionRecord>;
+}
+
+/**
+ * Escritor REST do Firestore autenticado com o próprio Firebase ID Token do utilizador.
+ * Cumpre estritamente as regras isValid* e imutabilidade de firestore.rules (sem apagar restrições).
+ */
+export class FirestoreRestWriter implements RunsDataWriter {
+  private readonly baseDocumentsUrl: string;
+
+  constructor(
+    projectId: string,
+    databaseId: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
+    this.baseDocumentsUrl =
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+      `/databases/${encodeURIComponent(databaseId)}/documents`;
+  }
+
+  private async postDocument(
+    ctx: FirestoreUserContext,
+    collection: "coach_commands" | "mcp_messages" | "goals" | "restrictions",
+    fields: Record<string, FirestoreValue>,
+  ): Promise<FirestoreDocument> {
+    const uid = validateUserId(ctx.uid);
+    const url = `${this.baseDocumentsUrl}/users/${encodeURIComponent(uid)}/${collection}`;
+    const res = await this.fetchImpl(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${ctx.firebaseIdToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ fields }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (res.status === 401) {
+      throw new FirestoreAccessError(
+        401,
+        "UNAUTHENTICATED",
+        "Sessão Firebase expirada ou inválida. Renova o token OAuth.",
+      );
+    }
+    if (res.status === 403) {
+      throw new FirestoreAccessError(
+        403,
+        "PERMISSION_DENIED",
+        "Sem permissão para gravar dados deste utilizador.",
+      );
+    }
+    if (!res.ok) {
+      throw new FirestoreAccessError(
+        502,
+        "UPSTREAM_ERROR",
+        "Erro temporário ao gravar comando no Firestore.",
+      );
+    }
+    return (await res.json()) as FirestoreDocument;
+  }
+
+  async createCoachCommand(
+    ctx: FirestoreUserContext,
+    input: CreateCoachCommandInput,
+  ): Promise<CoachCommandRecord> {
+    const nowIso = new Date().toISOString();
+    const doc = await this.postDocument(ctx, "coach_commands", {
+      userId: { stringValue: ctx.uid },
+      actionType: { stringValue: input.actionType.slice(0, 40) },
+      actionTitle: { stringValue: input.actionTitle.slice(0, 140) },
+      payloadJson: { stringValue: input.payloadJson.slice(0, 2000) },
+      status: { stringValue: "PENDENTE" },
+      createdAt: { timestampValue: nowIso },
+      updatedAt: { timestampValue: nowIso },
+    });
+    return {
+      id: docIdFromName(doc.name),
+      userId: ctx.uid,
+      actionType: input.actionType.slice(0, 40),
+      actionTitle: input.actionTitle.slice(0, 140),
+      payloadJson: input.payloadJson.slice(0, 2000),
+      status: "PENDENTE",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  async createMcpMessage(
+    ctx: FirestoreUserContext,
+    input: CreateMcpMessageInput,
+  ): Promise<McpMessageRecord> {
+    const nowIso = new Date().toISOString();
+    const doc = await this.postDocument(ctx, "mcp_messages", {
+      userId: { stringValue: ctx.uid },
+      sender: { stringValue: input.sender },
+      content: { stringValue: input.content.slice(0, 2000) },
+      sourceAgent: { stringValue: input.sourceAgent.slice(0, 80) },
+      createdAt: { timestampValue: nowIso },
+      updatedAt: { timestampValue: nowIso },
+    });
+    return {
+      id: docIdFromName(doc.name),
+      userId: ctx.uid,
+      sender: input.sender,
+      content: input.content.slice(0, 2000),
+      sourceAgent: input.sourceAgent.slice(0, 80),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  async createGoal(ctx: FirestoreUserContext, input: CreateGoalInput): Promise<GoalRecord> {
+    const nowIso = new Date().toISOString();
+    const doc = await this.postDocument(ctx, "goals", {
+      userId: { stringValue: ctx.uid },
+      title: { stringValue: input.title.slice(0, 120) },
+      description: { stringValue: input.description.slice(0, 240) },
+      frequency: { stringValue: input.frequency },
+      completed: { booleanValue: false },
+      createdAt: { timestampValue: nowIso },
+      updatedAt: { timestampValue: nowIso },
+    });
+    return {
+      id: docIdFromName(doc.name),
+      userId: ctx.uid,
+      title: input.title.slice(0, 120),
+      description: input.description.slice(0, 240),
+      frequency: input.frequency,
+      completed: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  async createRestriction(
+    ctx: FirestoreUserContext,
+    input: CreateRestrictionInput,
+  ): Promise<RestrictionRecord> {
+    const nowIso = new Date().toISOString();
+    const doc = await this.postDocument(ctx, "restrictions", {
+      userId: { stringValue: ctx.uid },
+      kind: { stringValue: input.kind },
+      target: { stringValue: input.target.slice(0, 180) },
+      category: { stringValue: input.category.slice(0, 40) },
+      source: { stringValue: input.source.slice(0, 30) },
+      enabled: { booleanValue: input.enabled },
+      dailyLimitMinutes: { integerValue: String(Math.max(0, Math.min(1440, Math.trunc(input.dailyLimitMinutes)))) },
+      createdAt: { timestampValue: nowIso },
+      updatedAt: { timestampValue: nowIso },
+    });
+    return {
+      id: docIdFromName(doc.name),
+      userId: ctx.uid,
+      kind: input.kind,
+      target: input.target.slice(0, 180),
+      category: input.category.slice(0, 40),
+      source: input.source.slice(0, 30),
+      enabled: input.enabled,
+      dailyLimitMinutes: Math.max(0, Math.min(1440, Math.trunc(input.dailyLimitMinutes))),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+}

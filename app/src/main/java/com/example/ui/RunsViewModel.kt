@@ -22,7 +22,9 @@ import com.example.guardian.RunsVpnService
 import com.example.guardian.UsageStatsHelper
 import com.example.mascot.FloatingMascotOverlayService
 import com.example.mascot.MascotEmotion
+import com.example.mascot.MascotExpression
 import com.example.mascot.MascotStateMachine
+import com.example.mascot.MascotVisualStyle
 import com.example.mcp.LocalMcpHttpServer
 import com.example.mcp.McpResult
 import com.example.update.ApkDownloadResult
@@ -111,7 +113,12 @@ data class RunsUiState(
     val focusLabel: String = "Foco profundo",
     val overlayEnabled: Boolean = false,
     val overlaySizeDp: Int = 68,
+    val overlayAutoHideEnabled: Boolean = true,
+    val overlayAutoHideSeconds: Int = 8,
     val mascotEmotion: MascotEmotion = MascotEmotion.FELIZ,
+    val mascotVisualStyle: MascotVisualStyle = MascotVisualStyle.AURA_GLASS,
+    val mascotExpression: MascotExpression = MascotExpression.NONE,
+    val mascotExpressionSeq: Int = 0,
     val mascotBubble: String = "Estou aqui com você. Pronto para proteger seu foco hoje.",
     val showArmsAndLegs: Boolean = true,
     val domains: List<BlockedDomainEntity> = emptyList(),
@@ -263,6 +270,24 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                         failedPinAttempts = fails,
                         overlayEnabled = pair2.first,
                         overlaySizeDp = pair2.second
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                prefs.mascotVisualStyle,
+                prefs.overlayAutoHideEnabled,
+                prefs.overlayAutoHideSeconds
+            ) { styleKey, autoHide, hideSec ->
+                Triple(MascotVisualStyle.fromKey(styleKey), autoHide, hideSec)
+            }.collect { (style, autoHide, hideSec) ->
+                _uiState.update {
+                    it.copy(
+                        mascotVisualStyle = style,
+                        overlayAutoHideEnabled = autoHide,
+                        overlayAutoHideSeconds = hideSec
                     )
                 }
             }
@@ -760,6 +785,55 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun previewEmotion(emotion: MascotEmotion) {
         viewModelScope.launch {
             repo.setMascotEmotion(emotion.name, emotion.defaultMessage)
+            if (_uiState.value.overlayEnabled && FloatingMascotOverlayService.isRunning) {
+                FloatingMascotOverlayService.wake(
+                    context = app,
+                    emotionKey = emotion.name,
+                    message = emotion.defaultMessage,
+                    expressionKey = MascotExpression.BLINK.key,
+                    styleKey = _uiState.value.mascotVisualStyle.key
+                )
+            }
+        }
+    }
+
+    fun setMascotVisualStyle(style: MascotVisualStyle) {
+        viewModelScope.launch {
+            prefs.setMascotVisualStyle(style.key)
+            _uiState.update { it.copy(mascotVisualStyle = style) }
+            if (_uiState.value.overlayEnabled && FloatingMascotOverlayService.isRunning) {
+                FloatingMascotOverlayService.wake(
+                    context = app,
+                    emotionKey = _uiState.value.mascotEmotion.name,
+                    message = "Visual ${style.labelPt} ativado!",
+                    expressionKey = MascotExpression.SMILE.key,
+                    styleKey = style.key
+                )
+            }
+        }
+    }
+
+    fun triggerMascotExpression(expression: MascotExpression) {
+        _uiState.update {
+            it.copy(
+                mascotExpression = expression,
+                mascotExpressionSeq = it.mascotExpressionSeq + 1
+            )
+        }
+        if (_uiState.value.overlayEnabled && FloatingMascotOverlayService.isRunning) {
+            FloatingMascotOverlayService.wake(
+                context = app,
+                emotionKey = _uiState.value.mascotEmotion.name,
+                message = when (expression) {
+                    MascotExpression.SMILE -> "Estou contigo! Vamos manter o foco."
+                    MascotExpression.WINK -> "Piscadinha do ${uiState.value.mascotName}!"
+                    MascotExpression.WAVE -> "Oi! Pronto quando precisares."
+                    MascotExpression.ALERT_PULSE -> "Atenção! Proteção alerta."
+                    else -> null
+                },
+                expressionKey = expression.key,
+                styleKey = _uiState.value.mascotVisualStyle.key
+            )
         }
     }
 
@@ -788,10 +862,14 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             }
             prefs.setOverlayConfig(enabled)
             if (enabled) {
+                val st = _uiState.value
                 FloatingMascotOverlayService.start(
-                    context,
-                    _uiState.value.overlaySizeDp,
-                    _uiState.value.mascotEmotion.name
+                    context = context,
+                    sizeDp = st.overlaySizeDp,
+                    emotionKey = st.mascotEmotion.name,
+                    styleKey = st.mascotVisualStyle.key,
+                    autoHideEnabled = st.overlayAutoHideEnabled,
+                    autoHideSeconds = st.overlayAutoHideSeconds
                 )
                 showToast("Mascote Runs flutuante ativado.")
             } else {
@@ -803,13 +881,46 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOverlaySize(context: Context, sizeDp: Int) {
         viewModelScope.launch {
-            prefs.setOverlayConfig(_uiState.value.overlayEnabled, sizeDp)
-            if (_uiState.value.overlayEnabled && Settings.canDrawOverlays(context)) {
+            val st = _uiState.value
+            prefs.setOverlayConfig(st.overlayEnabled, sizeDp)
+            if (st.overlayEnabled && Settings.canDrawOverlays(context)) {
                 if (FloatingMascotOverlayService.isRunning) {
-                    FloatingMascotOverlayService.update(context, sizeDp, _uiState.value.mascotEmotion.name)
+                    FloatingMascotOverlayService.update(
+                        context = context,
+                        sizeDp = sizeDp,
+                        emotionKey = st.mascotEmotion.name,
+                        styleKey = st.mascotVisualStyle.key,
+                        autoHideEnabled = st.overlayAutoHideEnabled,
+                        autoHideSeconds = st.overlayAutoHideSeconds
+                    )
                 } else {
-                    FloatingMascotOverlayService.start(context, sizeDp, _uiState.value.mascotEmotion.name)
+                    FloatingMascotOverlayService.start(
+                        context = context,
+                        sizeDp = sizeDp,
+                        emotionKey = st.mascotEmotion.name,
+                        styleKey = st.mascotVisualStyle.key,
+                        autoHideEnabled = st.overlayAutoHideEnabled,
+                        autoHideSeconds = st.overlayAutoHideSeconds
+                    )
                 }
+            }
+        }
+    }
+
+    fun setOverlayAutoHide(context: Context, enabled: Boolean, seconds: Int? = null) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val targetSec = (seconds ?: st.overlayAutoHideSeconds).coerceIn(4, 30)
+            prefs.setOverlayAutoHide(enabled, targetSec)
+            if (st.overlayEnabled && FloatingMascotOverlayService.isRunning) {
+                FloatingMascotOverlayService.update(
+                    context = context,
+                    sizeDp = st.overlaySizeDp,
+                    emotionKey = st.mascotEmotion.name,
+                    styleKey = st.mascotVisualStyle.key,
+                    autoHideEnabled = enabled,
+                    autoHideSeconds = targetSec
+                )
             }
         }
     }

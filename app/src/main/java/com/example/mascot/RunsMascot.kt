@@ -37,6 +37,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -50,12 +53,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Mascote Runs Metamórfico (Inspirado em Grok Bot, símbolos geométricos e "It's not a blocker"):
- * Muda de forma geométrica e estilo de olhos conforme a emoção, com transição física spring.
+ * Mascote Runs Metamórfico inspirado em AIMO Pro (Aura Vítreo) e AIMO Flat (Silhueta limpa):
+ * Muda de forma geométrica, olhos curvos inclinados (~13°), piscar cossenoidal,
+ * sorriso alegre (^ ^) e aura gradiente conforme a emoção e expressão ativa.
  */
 @Composable
 fun RunsMascot(
@@ -63,25 +68,54 @@ fun RunsMascot(
     modifier: Modifier = Modifier,
     size: Dp = 176.dp,
     showArmsAndLegs: Boolean = false,
+    visualStyle: MascotVisualStyle = MascotVisualStyle.AURA_GLASS,
+    expression: MascotExpression = MascotExpression.NONE,
+    expressionSeq: Int = 0,
     onTap: (() -> Unit)? = null
 ) {
+    var localSmileUntilMs by remember { mutableLongStateOf(0L) }
+    var tapCount by remember { mutableIntStateOf(0) }
+    var activeExpression by remember { mutableStateOf(expression) }
+
+    LaunchedEffect(expression, expressionSeq) {
+        if (expression != MascotExpression.NONE) {
+            activeExpression = expression
+            delay(if (expression == MascotExpression.ALERT_PULSE) 2200L else 1700L)
+            activeExpression = MascotExpression.NONE
+        }
+    }
+
+    LaunchedEffect(tapCount) {
+        if (tapCount > 0) {
+            localSmileUntilMs = System.currentTimeMillis() + 1400L
+            activeExpression = MascotExpression.SMILE
+            delay(1450L)
+            if (System.currentTimeMillis() >= localSmileUntilMs) {
+                activeExpression = MascotExpression.NONE
+            }
+        }
+    }
+
     val clickableModifier = if (onTap != null) {
         modifier
             .size(size)
             .testTag("runs_mascot_canvas")
             .semantics {
-                contentDescription = "Mascote Runs, estado ${emotion.labelPt}, forma ${emotion.shapeLabelPt}. Toque para interagir."
+                contentDescription = "Mascote Runs, estado ${emotion.labelPt}, estilo ${visualStyle.labelPt}, forma ${emotion.shapeLabelPt}. Toque para interagir."
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onTap
+                onClick = {
+                    tapCount += 1
+                    onTap()
+                }
             )
     } else {
         modifier
             .size(size)
             .semantics {
-                contentDescription = "Mascote Runs, estado ${emotion.labelPt}, forma ${emotion.shapeLabelPt}"
+                contentDescription = "Mascote Runs, estado ${emotion.labelPt}, estilo ${visualStyle.labelPt}, forma ${emotion.shapeLabelPt}"
             }
     }
 
@@ -103,6 +137,8 @@ fun RunsMascot(
             RunsMascotFrame(
                 emotion = targetEmotion,
                 showArmsAndLegs = showArmsAndLegs,
+                visualStyle = visualStyle,
+                expression = activeExpression,
                 modifier = Modifier.size(size)
             )
         }
@@ -113,6 +149,8 @@ fun RunsMascot(
 private fun RunsMascotFrame(
     emotion: MascotEmotion,
     showArmsAndLegs: Boolean,
+    visualStyle: MascotVisualStyle,
+    expression: MascotExpression,
     modifier: Modifier = Modifier
 ) {
     val infinite = rememberInfiniteTransition(label = "runs_idle_${emotion.name}")
@@ -156,24 +194,48 @@ private fun RunsMascotFrame(
         label = "ring"
     )
 
+    // Rotação suave da estrela interna estilo AIMO Pro
+    val nebulaSpin by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "nebula_spin"
+    )
+
+    // Piscar cossenoidal suave (inspirado em aimo.tsx: abs(cos(t * PI)))
     var blinkScale by remember(emotion) { mutableFloatStateOf(1f) }
-    LaunchedEffect(emotion) {
+    LaunchedEffect(emotion, expression) {
+        if (expression == MascotExpression.BLINK) {
+            for (step in 0..8) {
+                val t = step / 8f
+                blinkScale = abs(cos(t * PI)).toFloat().coerceAtLeast(0.08f)
+                delay(28L)
+            }
+            blinkScale = 1f
+            return@LaunchedEffect
+        }
         if (emotion == MascotEmotion.DORMINDO) {
             blinkScale = 1f
             return@LaunchedEffect
         }
         while (true) {
             blinkScale = 1f
-            delay((2800..4400).random().toLong())
-            blinkScale = 0.14f
-            delay(130L)
+            delay((2400..5200).random().toLong())
+            for (step in 0..8) {
+                val t = step / 8f
+                blinkScale = abs(cos(t * PI)).toFloat().coerceAtLeast(0.08f)
+                delay(28L)
+            }
             blinkScale = 1f
         }
     }
 
     val animatedBlink by animateFloatAsState(
         targetValue = blinkScale,
-        animationSpec = tween(durationMillis = 90),
+        animationSpec = tween(durationMillis = 48),
         label = "blink"
     )
 
@@ -213,21 +275,38 @@ private fun RunsMascotFrame(
             else -> 0f
         }
 
-        // Glow atmosférico sutil atrás da forma
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    ringColor.copy(alpha = if (emotion == MascotEmotion.DORMINDO) 0.18f else 0.28f),
-                    Color.Transparent
-                ),
-                center = bodyCenter,
-                radius = radius * 1.95f
-            ),
-            radius = radius * 1.95f,
-            center = bodyCenter
-        )
+        val isAuraGlass = visualStyle == MascotVisualStyle.AURA_GLASS
+        val expressionTilt = when (expression) {
+            MascotExpression.WAVE -> sin(wavePhase * 3f) * 10f
+            MascotExpression.ALERT_PULSE -> sin(wavePhase * 6f) * 6f
+            MascotExpression.SMILE -> (breathPhase - 0.5f) * 5f
+            else -> 0f
+        }
+        val effectiveTilt = tilt + expressionTilt
 
-        // Ondas expansivas suaves em OUVINDO (sonar duplo defasado) e ALERTA
+        // Glow atmosférico (estilo AIMO Pro halo externo) — omitido no acabamento Flat para pureza visual
+        if (isAuraGlass || expression == MascotExpression.ALERT_PULSE) {
+            val haloAlpha = when {
+                expression == MascotExpression.ALERT_PULSE -> 0.42f + 0.16f * sin(wavePhase * 5f)
+                emotion == MascotEmotion.DORMINDO -> 0.22f
+                else -> 0.34f
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ringColor.copy(alpha = haloAlpha),
+                        bodyColor.copy(alpha = haloAlpha * 0.35f),
+                        Color.Transparent
+                    ),
+                    center = bodyCenter,
+                    radius = radius * 2.02f
+                ),
+                radius = radius * 2.02f,
+                center = bodyCenter
+            )
+        }
+
+        // Ondas expansivas suaves em OUVINDO (sonar duplo defasado), ALERTA e ALERT_PULSE
         if (emotion == MascotEmotion.OUVINDO) {
             val expand1 = radius * (1.10f + ringPulse * 0.44f)
             val expand2 = radius * (1.10f + ((ringPulse + 0.5f) % 1f) * 0.44f)
@@ -244,20 +323,20 @@ private fun RunsMascotFrame(
                 center = bodyCenter,
                 style = Stroke(width = minDim * 0.010f)
             )
-        } else if (emotion == MascotEmotion.ALERTA) {
-            val expand = radius * (1.12f + ringPulse * 0.42f)
+        } else if (emotion == MascotEmotion.ALERTA || expression == MascotExpression.ALERT_PULSE) {
+            val expand = radius * (1.12f + ringPulse * 0.46f)
             drawCircle(
-                color = ringColor.copy(alpha = (1f - ringPulse) * 0.48f),
+                color = ringColor.copy(alpha = (1f - ringPulse) * 0.58f),
                 radius = expand,
                 center = bodyCenter,
-                style = Stroke(width = minDim * 0.013f)
+                style = Stroke(width = minDim * 0.016f)
             )
         }
 
         // Sombra suave de contato
         val shadowScale = (1f - (if (bounceY < 0) -bounceY / (radius * 0.7f) else 0f)).coerceIn(0.45f, 1f)
         drawOval(
-            color = Color.Black.copy(alpha = 0.22f * shadowScale),
+            color = Color.Black.copy(alpha = (if (isAuraGlass) 0.22f else 0.14f) * shadowScale),
             topLeft = Offset(center.x - radius * 0.58f * shadowScale, center.y + radius * 1.16f),
             size = Size(radius * 1.16f * shadowScale, radius * 0.16f * shadowScale)
         )
@@ -267,75 +346,118 @@ private fun RunsMascotFrame(
             drawMinimalLimbs(bodyCenter, radius, emotion, wavePhase, breathPhase, bodyColor, ringColor)
         }
 
-        rotate(degrees = tilt, pivot = bodyCenter) {
+        rotate(degrees = effectiveTilt, pivot = bodyCenter) {
             val bodyPath = buildShapePath(emotion.shape, bodyCenter, radius, emotion)
-
-            // Corpo principal com aura interna luminosa e acabamento Liquid Glass (referências Apple + mascotes glowing)
             val isDarkBody = emotion.bodyColor == Color(0xFF050608) || emotion == MascotEmotion.DORMINDO
             drawPath(path = bodyPath, color = bodyColor)
 
-            clipPath(path = bodyPath) {
-                // Brilho suave de profundidade interna vindo do topo
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ringColor.copy(alpha = if (isDarkBody) 0.34f else 0.24f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = if (isDarkBody) 0.24f else 0.16f)
+            if (isAuraGlass) {
+                clipPath(path = bodyPath) {
+                    // Rampa vertical profunda (inspirada no AIMO Pro)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = if (isDarkBody) 0.22f else 0.18f),
+                                Color.Transparent,
+                                ringColor.copy(alpha = if (isDarkBody) 0.42f else 0.34f)
+                            ),
+                            startY = bodyCenter.y - radius * 1.15f,
+                            endY = bodyCenter.y + radius * 1.15f
                         ),
-                        startY = bodyCenter.y - radius * 1.15f,
-                        endY = bodyCenter.y + radius * 1.15f
-                    ),
-                    topLeft = Offset(bodyCenter.x - radius * 1.4f, bodyCenter.y - radius * 1.4f),
-                    size = Size(radius * 2.8f, radius * 2.8f)
-                )
+                        topLeft = Offset(bodyCenter.x - radius * 1.4f, bodyCenter.y - radius * 1.4f),
+                        size = Size(radius * 2.8f, radius * 2.8f)
+                    )
 
-                // Inner rim glow largo e suave que dá sensação volumétrica (estilo The Anchor / Stargazer / Storyweaver)
+                    // Nebulosa inferior luminosa em movimento suave
+                    val nebulaCenter = Offset(
+                        bodyCenter.x + cos(wavePhase * 0.5f) * radius * 0.10f,
+                        bodyCenter.y + radius * 0.38f + sin(wavePhase * 0.5f) * radius * 0.06f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                ringColor.copy(alpha = if (isDarkBody) 0.62f else 0.48f),
+                                Color.Transparent
+                            ),
+                            center = nebulaCenter,
+                            radius = radius * 1.05f
+                        ),
+                        radius = radius * 1.05f,
+                        center = nebulaCenter
+                    )
+
+                    // Estrela interna giratória suave (toque sutil AIMO Pro)
+                    rotate(degrees = nebulaSpin, pivot = bodyCenter) {
+                        val starCenter = Offset(bodyCenter.x + radius * 0.18f, bodyCenter.y - radius * 0.14f)
+                        val starColor = when (emotion) {
+                            MascotEmotion.ALERTA, MascotEmotion.SUSPEITO -> Color(0xFFFFA2C4)
+                            MascotEmotion.DORMINDO -> Color(0xFFA5B4FC)
+                            else -> Color(0xFFA8F0FF)
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    starColor.copy(alpha = if (isDarkBody) 0.36f else 0.28f),
+                                    Color.Transparent
+                                ),
+                                center = starCenter,
+                                radius = radius * 0.72f
+                            ),
+                            radius = radius * 0.72f,
+                            center = starCenter
+                        )
+                    }
+
+                    // Inner rim glow largo e suave que dá sensação volumétrica
+                    drawPath(
+                        path = bodyPath,
+                        color = ringColor.copy(alpha = if (isDarkBody) 0.52f else 0.38f),
+                        style = Stroke(width = minDim * 0.082f, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = bodyPath,
+                        color = Color.White.copy(alpha = if (isDarkBody) 0.20f else 0.26f),
+                        style = Stroke(width = minDim * 0.028f, join = StrokeJoin.Round)
+                    )
+
+                    // Reflexo especular curvo estilo cúpula de vidro no topo
+                    drawOval(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isDarkBody) 0.28f else 0.36f),
+                                Color.Transparent
+                            ),
+                            startY = bodyCenter.y - radius * 0.96f,
+                            endY = bodyCenter.y - radius * 0.24f
+                        ),
+                        topLeft = Offset(bodyCenter.x - radius * 0.62f, bodyCenter.y - radius * 0.94f),
+                        size = Size(radius * 1.24f, radius * 0.56f)
+                    )
+                }
+
+                // Contorno especular fino nítido (legibilidade máxima no Claro e no OLED)
                 drawPath(
                     path = bodyPath,
-                    color = ringColor.copy(alpha = if (isDarkBody) 0.56f else 0.42f),
-                    style = Stroke(width = minDim * 0.088f, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = bodyPath,
-                    color = Color.White.copy(alpha = if (isDarkBody) 0.22f else 0.28f),
-                    style = Stroke(width = minDim * 0.032f, join = StrokeJoin.Round)
-                )
-
-                // Reflexo especular curvo estilo cúpula de vidro Apple no topo
-                drawOval(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (isDarkBody) 0.26f else 0.34f),
-                            Color.Transparent
-                        ),
-                        startY = bodyCenter.y - radius * 0.96f,
-                        endY = bodyCenter.y - radius * 0.26f
-                    ),
-                    topLeft = Offset(bodyCenter.x - radius * 0.62f, bodyCenter.y - radius * 0.94f),
-                    size = Size(radius * 1.24f, radius * 0.58f)
+                    color = if (isDarkBody) {
+                        ringColor.copy(alpha = 0.88f)
+                    } else {
+                        Color.White.copy(alpha = 0.45f)
+                    },
+                    style = Stroke(width = minDim * 0.015f, join = StrokeJoin.Round)
                 )
             }
 
-            // Contorno especular fino nítido (legibilidade máxima no Claro e no OLED)
-            drawPath(
-                path = bodyPath,
-                color = if (isDarkBody) {
-                    ringColor.copy(alpha = 0.86f)
-                } else {
-                    Color.White.copy(alpha = 0.42f)
-                },
-                style = Stroke(width = minDim * 0.015f, join = StrokeJoin.Round)
-            )
-
-            // Olhos simbólicos expressivos (Grok Bot + OpenAI geométricos)
+            // Olhos simbólicos expressivos inspirados no AIMO (curvos, inclinados ~13°, piscar e sorrir)
+            val resolvedEyeColor = if (isAuraGlass) emotion.eyeColor else aimoContrastEyeColor(bodyColor)
             drawSymbolicEyes(
                 bodyCenter = bodyCenter,
                 radius = radius,
                 emotion = emotion,
+                eyeColor = resolvedEyeColor,
                 blinkScale = animatedBlink,
                 wavePhase = wavePhase,
-                breathPhase = breathPhase
+                breathPhase = breathPhase,
+                expression = expression
             )
         }
 
@@ -477,26 +599,27 @@ private fun DrawScope.drawSymbolicEyes(
     bodyCenter: Offset,
     radius: Float,
     emotion: MascotEmotion,
+    eyeColor: Color,
     blinkScale: Float,
     wavePhase: Float,
-    breathPhase: Float
+    breathPhase: Float,
+    expression: MascotExpression = MascotExpression.NONE
 ) {
-    val eyeColor = emotion.eyeColor
     val eyeSpacing = radius * 0.30f
     val baseW = radius * 0.175f
     val baseH = radius * 0.44f
-    val strokeW = radius * 0.12f
+    val strokeW = radius * 0.125f
 
-    // Perspectiva 3/4 sutil inspirada no Grok Bot
+    // Olhar vivo sutil inspirado no AIMO (gaze drift)
     val lookX = when (emotion) {
-        MascotEmotion.FELIZ -> radius * 0.08f
+        MascotEmotion.FELIZ -> radius * 0.06f + sin(wavePhase * 0.5f) * radius * 0.04f
         MascotEmotion.CURIOSO -> radius * 0.10f + sin(wavePhase * 0.8f) * radius * 0.05f
         MascotEmotion.SUSPEITO -> sin(wavePhase) * radius * 0.12f
         MascotEmotion.PENSANDO -> radius * 0.11f
-        else -> 0f
+        else -> sin(wavePhase * 0.35f) * radius * 0.025f
     }
     val lookY = when (emotion) {
-        MascotEmotion.FELIZ -> -radius * 0.04f
+        MascotEmotion.FELIZ -> -radius * 0.03f
         MascotEmotion.CURIOSO -> -radius * 0.08f
         MascotEmotion.FALANDO -> -radius * 0.14f
         MascotEmotion.OUVINDO -> -radius * 0.05f
@@ -509,8 +632,32 @@ private fun DrawScope.drawSymbolicEyes(
     val leftCenter = Offset(bodyCenter.x - eyeSpacing + lookX, bodyCenter.y + lookY)
     val rightCenter = Offset(bodyCenter.x + eyeSpacing + lookX, bodyCenter.y + lookY)
 
+    // Olhos curvos inclinados estilo AIMO (M0 -len Q curve 0 0 len, rotate 13°)
+    fun drawAimoEye(center: Offset, w: Float, h: Float, tiltDeg: Float = 13f, curveSign: Float = -1f) {
+        val fh = (h * blinkScale).coerceAtLeast(w * 0.24f)
+        val halfH = fh / 2f
+        val curve = curveSign * (fh * 0.09f)
+        rotate(degrees = tiltDeg, pivot = center) {
+            val p = Path().apply {
+                moveTo(center.x, center.y - halfH)
+                quadraticTo(center.x + curve, center.y, center.x, center.y + halfH)
+            }
+            drawPath(p, color = eyeColor, style = Stroke(width = w, cap = StrokeCap.Round))
+        }
+    }
+
+    fun drawHappyArc(c: Offset) {
+        val halfW = radius * 0.17f
+        val peakH = radius * 0.18f
+        val p = Path().apply {
+            moveTo(c.x - halfW, c.y + peakH * 0.42f)
+            quadraticTo(c.x, c.y - peakH, c.x + halfW, c.y + peakH * 0.42f)
+        }
+        drawPath(p, color = eyeColor, style = Stroke(width = strokeW, cap = StrokeCap.Round))
+    }
+
     fun drawCapsule(center: Offset, w: Float, h: Float, tiltDeg: Float = 0f) {
-        val fh = (h * blinkScale).coerceAtLeast(w * 0.32f)
+        val fh = (h * blinkScale).coerceAtLeast(w * 0.30f)
         rotate(degrees = tiltDeg, pivot = center) {
             drawRoundRect(
                 color = eyeColor,
@@ -521,24 +668,46 @@ private fun DrawScope.drawSymbolicEyes(
         }
     }
 
+    // Expressões imediatas vindas de toque ou API externa
+    if (expression == MascotExpression.SMILE) {
+        drawHappyArc(leftCenter)
+        drawHappyArc(rightCenter)
+        // Pequeno sorriso sutil abaixo dos olhos
+        val smileP = Path().apply {
+            moveTo(bodyCenter.x - radius * 0.14f, bodyCenter.y + radius * 0.28f)
+            quadraticTo(bodyCenter.x, bodyCenter.y + radius * 0.40f, bodyCenter.x + radius * 0.14f, bodyCenter.y + radius * 0.28f)
+        }
+        drawPath(smileP, color = eyeColor.copy(alpha = 0.85f), style = Stroke(width = strokeW * 0.55f, cap = StrokeCap.Round))
+        return
+    }
+    if (expression == MascotExpression.WINK) {
+        drawAimoEye(leftCenter, baseW * 1.10f, baseH * 0.98f, tiltDeg = 13f)
+        drawHappyArc(rightCenter)
+        return
+    }
+    if (expression == MascotExpression.ALERT_PULSE) {
+        val dx = radius * 0.14f
+        val dy = radius * 0.14f
+        val lp = Path().apply {
+            moveTo(leftCenter.x - dx, leftCenter.y - dy)
+            lineTo(leftCenter.x + dx * 0.7f, leftCenter.y)
+            lineTo(leftCenter.x - dx, leftCenter.y + dy)
+        }
+        val rp = Path().apply {
+            moveTo(rightCenter.x + dx, rightCenter.y - dy)
+            lineTo(rightCenter.x - dx * 0.7f, rightCenter.y)
+            lineTo(rightCenter.x + dx, rightCenter.y + dy)
+        }
+        drawPath(lp, color = eyeColor, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(rp, color = eyeColor, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        return
+    }
+
     when (emotion) {
         MascotEmotion.FELIZ -> {
-            // Olhos cápsula brilhantes estilo ícone Apple + brilho especular sutil
-            drawCapsule(leftCenter, baseW * 1.05f, baseH * 0.96f, tiltDeg = 8f)
-            drawCapsule(rightCenter, baseW * 1.05f, baseH * 0.96f, tiltDeg = 8f)
-            if (blinkScale > 0.45f) {
-                val glintR = baseW * 0.24f
-                drawCircle(
-                    color = Color(0xFF0A1020).copy(alpha = 0.32f),
-                    radius = glintR,
-                    center = Offset(leftCenter.x + baseW * 0.12f, leftCenter.y - baseH * 0.20f)
-                )
-                drawCircle(
-                    color = Color(0xFF0A1020).copy(alpha = 0.32f),
-                    radius = glintR,
-                    center = Offset(rightCenter.x + baseW * 0.12f, rightCenter.y - baseH * 0.20f)
-                )
-            }
+            // Olhos curvos inclinados estilo AIMO (13°), suaves e orgânicos
+            drawAimoEye(leftCenter, baseW * 1.12f, baseH * 1.02f, tiltDeg = 13f)
+            drawAimoEye(rightCenter, baseW * 1.12f, baseH * 1.02f, tiltDeg = 13f)
         }
         MascotEmotion.CURIOSO -> {
             // Olhos cápsula sólidos com leve assimetria charmosa (estilo Grok Bot)

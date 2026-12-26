@@ -137,6 +137,51 @@ enum class MascotEmotion(
     }
 }
 
+enum class MascotVisualStyle(val key: String, val labelPt: String, val subtitlePt: String) {
+    AURA_GLASS(
+        key = "AURA_GLASS",
+        labelPt = "Aura Vítreo",
+        subtitlePt = "Estilo AIMO Pro com brilho gradiente e halo"
+    ),
+    AIMO_FLAT(
+        key = "AIMO_FLAT",
+        labelPt = "AIMO Flat",
+        subtitlePt = "Silhueta limpa com olhos inclinados e contraste automático"
+    );
+
+    companion object {
+        fun fromKey(key: String?): MascotVisualStyle {
+            return entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: AURA_GLASS
+        }
+    }
+}
+
+enum class MascotExpression(val key: String, val labelPt: String) {
+    NONE("none", "Natural"),
+    BLINK("blink", "Piscar"),
+    SMILE("smile", "Sorrir"),
+    WINK("wink", "Piscadela"),
+    WAVE("wave", "Acenar"),
+    ALERT_PULSE("alert_pulse", "Alerta");
+
+    companion object {
+        fun fromKey(key: String?): MascotExpression {
+            return entries.firstOrNull { it.key.equals(key, ignoreCase = true) || it.name.equals(key, ignoreCase = true) } ?: NONE
+        }
+    }
+}
+
+/**
+ * Contraste automático inspirado no AIMO: corpos luminosos (L > 62%) usam olhos escuros (#10131A),
+ * e corpos escuros/saturados usam branco suave (#F6F7FB).
+ */
+fun aimoContrastEyeColor(bodyColor: Color): Color {
+    val max = maxOf(bodyColor.red, bodyColor.green, bodyColor.blue)
+    val min = minOf(bodyColor.red, bodyColor.green, bodyColor.blue)
+    val lightness = (max + min) / 2f
+    return if (lightness > 0.62f) Color(0xFF10131A) else Color(0xFFF6F7FB)
+}
+
 /**
  * Máquina de estados local do mascote Runs.
  * Funciona 100% offline sem chamadas de API.
@@ -155,6 +200,36 @@ object MascotStateMachine {
             "TAMPER_DETECTED", "LIMIT_EXCEEDED" -> MascotEmotion.ALERTA
             "INTERACTION_TAP" -> MascotEmotion.CURIOSO
             else -> MascotEmotion.FELIZ
+        }
+    }
+
+    fun isInfractionOrUrgentEvent(trigger: String, emotion: String): Boolean {
+        val t = trigger.uppercase()
+        val e = emotion.uppercase()
+        return t in setOf(
+            "APP_BLOCKED",
+            "DOMAIN_BLOCKED",
+            "TAMPER_DETECTED",
+            "LIMIT_EXCEEDED",
+            "COACH_MESSAGE_RECEIVED",
+            "BEDTIME_STARTED",
+            "REMOTE_ALERT",
+            "REMOTE_MOOD",
+            "REMOTE_MESSAGE"
+        ) || e in setOf("ALERTA", "SUSPEITO")
+    }
+
+    fun expressionForEvent(trigger: String, emotion: String): MascotExpression {
+        val t = trigger.uppercase()
+        val e = emotion.uppercase()
+        return when {
+            t in setOf("APP_BLOCKED", "DOMAIN_BLOCKED", "TAMPER_DETECTED", "LIMIT_EXCEEDED", "REMOTE_ALERT") -> MascotExpression.ALERT_PULSE
+            e in setOf("ALERTA", "SUSPEITO") -> MascotExpression.ALERT_PULSE
+            t in setOf("GOAL_COMPLETED", "FOCUS_COMPLETED", "HABIT_COMPLETED", "STREAK_MILESTONE") -> MascotExpression.SMILE
+            e in setOf("CELEBRANDO", "EMPOLGADO") -> MascotExpression.SMILE
+            t == "INTERACTION_TAP" -> MascotExpression.WINK
+            t == "COACH_MESSAGE_RECEIVED" -> MascotExpression.WAVE
+            else -> MascotExpression.BLINK
         }
     }
 }

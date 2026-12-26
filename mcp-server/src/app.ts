@@ -2,10 +2,11 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { ServerConfig } from "./config.js";
 import type { IdentityVerifier } from "./firebaseAuth.js";
-import type { RunsDataReader } from "./firestoreClient.js";
+import type { RunsDataReader, RunsDataWriter } from "./firestoreClient.js";
 import type { Logger } from "./logger.js";
 import { createRunsMcpServer } from "./mcpTools.js";
-import { OAuthServer } from "./oauth.js";
+import { OAuthServer, type AccessTokenPayload } from "./oauth.js";
+import { createAgentApiRouter } from "./agentApi.js";
 
 const FORBIDDEN_QUERY_CREDENTIAL_KEYS = [
   "token",
@@ -41,11 +42,12 @@ export interface AppDependencies {
   config: ServerConfig;
   identityVerifier: IdentityVerifier;
   dataReader: RunsDataReader;
+  dataWriter: RunsDataWriter;
   logger: Logger;
 }
 
 export function createApp(deps: AppDependencies) {
-  const { config, identityVerifier, dataReader, logger } = deps;
+  const { config, identityVerifier, dataReader, dataWriter, logger } = deps;
   const oauthServer = new OAuthServer(config, identityVerifier, logger);
   const app = express();
 
@@ -135,18 +137,71 @@ export function createApp(deps: AppDependencies) {
     oauthServer.handleRevoke(req, res);
   });
 
-  const buildWwwAuthenticate = (error?: "invalid_token"): string => {
+  const buildWwwAuthenticate = (error?: "invalid_token" | "insufficient_scope", scope = "mcp:read"): string => {
     const metadataUrl = `${config.publicBaseUrl}/.well-known/oauth-protected-resource`;
     const parts = [
       `Bearer realm="runs-mcp"`,
       `resource_metadata="${metadataUrl}"`,
-      `scope="mcp:read"`,
+      `scope="${scope}"`,
     ];
     if (error) {
       parts.push(`error="${error}"`);
     }
     return parts.join(", ");
   };
+
+  const authenticateBearer = (
+    req: Request,
+    res: Response,
+    requiredScope: "mcp:read" | "agent:write",
+  ): AccessTokenPayload | null => {
+    if (hasForbiddenQueryCredential(req)) {
+      res.setHeader("WWW-Authenticate", buildWwwAuthenticate("invalid_token", requiredScope));
+      res.status(400).json({
+        error: "invalid_request",
+        error_description: "Tokens não são permitidos na query string. Usa Authorization: Bearer.",
+      });
+      return null;
+    }
+    const rawToken = extractBearerToken(req);
+    if (!rawToken) {
+      res.setHeader("WWW-Authenticate", buildWwwAuthenticate(undefined, requiredScope));
+      res.status(401).json({
+        error: "unauthorized",
+        error_description: "Autenticação OAuth 2.1 necessária via Authorization: Bearer.",
+      });
+      return null;
+    }
+    const access = oauthServer.verifyAccessToken(rawToken);
+    if (!access) {
+      res.setHeader("WWW-Authenticate", buildWwwAuthenticate("invalid_token", requiredScope));
+      res.status(401).json({
+        error: "invalid_token",
+        error_description: "Token inválido, expirado ou revogado.",
+      });
+      return null;
+    }
+    if (!oauthServer.hasScope(access, requiredScope)) {
+      res.setHeader("WWW-Authenticate", buildWwwAuthenticate("insufficient_scope", requiredScope));
+      res.status(403).json({
+        error: "insufficient_scope",
+        error_description: `Escopo necessário: ${requiredScope}.`,
+      });
+      return null;
+    }
+    return access;
+  };
+
+  // Direct External Agent REST API (/v1/agent/...)
+  app.use(
+    "/v1/agent",
+    createAgentApiRouter({
+      dataReader,
+      dataWriter,
+      logger,
+      authenticate: authenticateBearer,
+    }),
+  );
 
   // Remote Streamable HTTP MCP Endpoint (/mcp)
   app.all("/mcp", async (req: Request, res: Response, next: NextFunction) => {

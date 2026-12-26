@@ -34,6 +34,26 @@ class RunsApplication : Application() {
         preferences = RunsPreferences(this)
         cloudRepository = RunsCloudRepository(this, Firebase.auth)
         repository = RunsRepository(database, preferences, cloudRepository)
+        repository.onMascotEventListener = { _, emotion, message, expression, wakeOverlay ->
+            if (com.example.mascot.FloatingMascotOverlayService.isRunning) {
+                if (wakeOverlay) {
+                    com.example.mascot.FloatingMascotOverlayService.wake(
+                        context = this@RunsApplication,
+                        emotionKey = emotion,
+                        message = message,
+                        expressionKey = expression
+                    )
+                } else {
+                    com.example.mascot.FloatingMascotOverlayService.update(
+                        context = this@RunsApplication,
+                        sizeDp = null,
+                        emotionKey = emotion,
+                        expressionKey = expression,
+                        message = null
+                    )
+                }
+            }
+        }
         mcpClient = McpClient()
         coachToolDispatcher = CoachToolDispatcher(repository)
     }

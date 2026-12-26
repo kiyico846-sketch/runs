@@ -6,7 +6,12 @@ import { after, before, describe, it } from "node:test";
 import { createApp } from "../app.js";
 import type { ServerConfig } from "../config.js";
 import type { IdentityVerifier } from "../firebaseAuth.js";
-import { FirestoreRestReader, type RunsDataReader } from "../firestoreClient.js";
+import {
+  FirestoreRestReader,
+  FirestoreRestWriter,
+  type RunsDataReader,
+  type RunsDataWriter,
+} from "../firestoreClient.js";
 import { createLogger, redactString, redactValue } from "../logger.js";
 import { READ_ONLY_TOOL_NAMES } from "../mcpTools.js";
 
@@ -242,12 +247,33 @@ describe("Runs Remote Streamable HTTP MCP Server", () => {
   let server: Server;
   let baseUrl = "";
   const seenFirestoreCalls: Array<{ method: string; uid: string; token: string }> = [];
+  const seenWrites: Array<{ collection: string; actionType?: string; uid: string; token: string; body: unknown }> = [];
   const logLines: string[] = [];
 
   let clientId = "";
   const redirectUri = "https://agent.example.test/oauth/callback";
   let accessToken = "";
   let refreshToken = "";
+  let readOnlyAccessToken = "";
+
+  const makeFakeDataWriter = (): RunsDataWriter => ({
+    async createCoachCommand(ctx, input) {
+      seenWrites.push({ collection: "coach_commands", actionType: input.actionType, uid: ctx.uid, token: ctx.firebaseIdToken, body: input });
+      return { id: "cmd_1", userId: ctx.uid, actionType: input.actionType, actionTitle: input.actionTitle, payloadJson: input.payloadJson, status: "PENDENTE", createdAt: "2026-12-26T10:00:00Z", updatedAt: "2026-12-26T10:00:00Z" };
+    },
+    async createMcpMessage(ctx, input) {
+      seenWrites.push({ collection: "mcp_messages", uid: ctx.uid, token: ctx.firebaseIdToken, body: input });
+      return { id: "msg_1", userId: ctx.uid, sender: input.sender, content: input.content, sourceAgent: input.sourceAgent, createdAt: "2026-12-26T10:00:00Z", updatedAt: "2026-12-26T10:00:00Z" };
+    },
+    async createGoal(ctx, input) {
+      seenWrites.push({ collection: "goals", uid: ctx.uid, token: ctx.firebaseIdToken, body: input });
+      return { id: "goal_1", userId: ctx.uid, title: input.title, description: input.description, frequency: input.frequency, completed: false, createdAt: "2026-12-26T10:00:00Z", updatedAt: "2026-12-26T10:00:00Z" };
+    },
+    async createRestriction(ctx, input) {
+      seenWrites.push({ collection: "restrictions", uid: ctx.uid, token: ctx.firebaseIdToken, body: input });
+      return { id: "res_1", userId: ctx.uid, kind: input.kind, target: input.target, category: input.category, source: input.source, enabled: input.enabled, dailyLimitMinutes: input.dailyLimitMinutes, createdAt: "2026-12-26T10:00:00Z", updatedAt: "2026-12-26T10:00:00Z" };
+    },
+  });
 
   before(async () => {
     const logger = createLogger((line) => logLines.push(line));
@@ -273,6 +299,7 @@ describe("Runs Remote Streamable HTTP MCP Server", () => {
       config,
       identityVerifier: makeFakeIdentityVerifier(),
       dataReader: makeFakeDataReader(seenFirestoreCalls),
+      dataWriter: makeFakeDataWriter(),
       logger,
     });
 
@@ -475,9 +502,49 @@ describe("Runs Remote Streamable HTTP MCP Server", () => {
       scope: string;
     };
     assert.equal(tokenJson.token_type, "Bearer");
-    assert.equal(tokenJson.scope, "mcp:read");
+    assert.equal(tokenJson.scope, "mcp:read agent:write");
     accessToken = tokenJson.access_token;
     refreshToken = tokenJson.refresh_token;
+
+    // Also mint a read-only token to verify 403 insufficient_scope on write routes
+    const roPkce = pkcePair();
+    const roAuthUrl = new URL(`${baseUrl}/oauth/authorize`);
+    roAuthUrl.searchParams.set("response_type", "code");
+    roAuthUrl.searchParams.set("client_id", clientId);
+    roAuthUrl.searchParams.set("redirect_uri", redirectUri);
+    roAuthUrl.searchParams.set("code_challenge", roPkce.challenge);
+    roAuthUrl.searchParams.set("code_challenge_method", "S256");
+    roAuthUrl.searchParams.set("scope", "mcp:read");
+    const roConsent = await fetch(roAuthUrl);
+    const roCookie = (roConsent.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const roHtml = await roConsent.text();
+    const roApprove = await fetch(`${baseUrl}/oauth/authorize/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: roCookie },
+      body: new URLSearchParams({
+        consent_token: extractInputValue(roHtml, "consent_token"),
+        csrf_token: extractInputValue(roHtml, "csrf_token"),
+        decision: "allow",
+        firebase_id_token: TEST_ID_TOKEN,
+        firebase_refresh_token: TEST_REFRESH_TOKEN,
+      }),
+      redirect: "manual",
+    });
+    const roCode = new URL(roApprove.headers.get("location") ?? "").searchParams.get("code") ?? "";
+    const roTokRes = await fetch(`${baseUrl}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code: roCode,
+        code_verifier: roPkce.verifier,
+      }),
+    });
+    const roTokJson = (await roTokRes.json()) as { access_token: string; scope: string };
+    assert.equal(roTokJson.scope, "mcp:read");
+    readOnlyAccessToken = roTokJson.access_token;
 
     // Replayed authorization code rejected
     const replayRes = await fetch(`${baseUrl}/oauth/token`, {
@@ -628,6 +695,93 @@ describe("Runs Remote Streamable HTTP MCP Server", () => {
       ),
     );
     assert.equal(capturedAuth, "Bearer user-own-jwt");
+
+    let capturedWriteUrl = "";
+    let capturedWriteAuth = "";
+    const writer = new FirestoreRestWriter(
+      "gen-lang-client-0976029784",
+      "ai-studio-android-runs-a875f726-0ad8-4506-bfa8-3f585149c38d",
+      async (input, init) => {
+        capturedWriteUrl = String(input);
+        capturedWriteAuth = new Headers(init?.headers).get("authorization") ?? "";
+        return new Response(JSON.stringify({ name: "projects/p/databases/d/documents/users/u/coach_commands/c1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    );
+    await writer.createCoachCommand(
+      { uid: TEST_UID, firebaseIdToken: "user-own-jwt" },
+      { actionType: "SET_MASCOT_MOOD", actionTitle: "Sorriso", payloadJson: "{}" },
+    );
+    assert.ok(capturedWriteUrl.includes("/users/user_alpha_123/coach_commands"));
+    assert.equal(capturedWriteAuth, "Bearer user-own-jwt");
+  });
+
+  it("supports direct external agent REST API (/v1/agent/...) with scope enforcement", async () => {
+    const ctxRes = await fetch(`${baseUrl}/v1/agent/context?recentDays=7`, {
+      headers: { Authorization: `Bearer ${readOnlyAccessToken}` },
+    });
+    assert.equal(ctxRes.status, 200);
+    const ctxJson = (await ctxRes.json()) as { app: string; focus: { totalMinutes: number } };
+    assert.equal(ctxJson.app, "Runs");
+    assert.equal(ctxJson.focus.totalMinutes, 45);
+
+    // Read-only token must be rejected with 403 on write routes
+    const deniedMood = await fetch(`${baseUrl}/v1/agent/mascot/mood`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${readOnlyAccessToken}`,
+      },
+      body: JSON.stringify({ emotion: "FELIZ", expression: "smile" }),
+    });
+    assert.equal(deniedMood.status, 403);
+
+    // Full scope token can set mood/expression, send overlay message, trigger infraction alert, and add goal
+    const moodRes = await fetch(`${baseUrl}/v1/agent/mascot/mood`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ emotion: "CELEBRANDO", expression: "smile", message: "Bom foco!" }),
+    });
+    assert.equal(moodRes.status, 202);
+
+    const msgRes = await fetch(`${baseUrl}/v1/agent/mascot/message`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ message: "Volta ao foco por 25m.", emotion: "FALANDO", expression: "blink" }),
+    });
+    assert.equal(msgRes.status, 202);
+
+    const alertRes = await fetch(`${baseUrl}/v1/agent/mascot/alert`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ target: "distraction.test", reason: "Acesso bloqueado.", severity: "block", launchShield: true }),
+    });
+    assert.equal(alertRes.status, 202);
+
+    const actionRes = await fetch(`${baseUrl}/v1/agent/actions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ actionType: "ADD_GOAL", title: "Dormir às 23h", frequency: "diaria" }),
+    });
+    assert.equal(actionRes.status, 201);
+
+    const badEmotion = await fetch(`${baseUrl}/v1/agent/mascot/mood`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ emotion: "INVALID_MOOD" }),
+    });
+    assert.equal(badEmotion.status, 400);
+
+    assert.ok(seenWrites.some((w) => w.actionType === "SET_MASCOT_MOOD"));
+    assert.ok(seenWrites.some((w) => w.actionType === "SHOW_OVERLAY_MESSAGE"));
+    assert.ok(seenWrites.some((w) => w.actionType === "BLOCK_NOW"));
+    assert.ok(seenWrites.some((w) => w.collection === "goals"));
+    for (const w of seenWrites) {
+      assert.equal(w.uid, TEST_UID);
+      assert.equal(w.token, TEST_ID_TOKEN);
+    }
   });
 
   it("redacts tokens and sensitive fields in structured logs", () => {

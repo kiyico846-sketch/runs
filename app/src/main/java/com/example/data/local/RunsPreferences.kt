@@ -50,6 +50,9 @@ class RunsPreferences(private val context: Context) {
         val LAST_SLEEP_LOCK_WINDOW = stringPreferencesKey("last_sleep_lock_window")
         val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
         val OVERLAY_SIZE_DP = intPreferencesKey("overlay_size_dp")
+        val OVERLAY_AUTO_HIDE_ENABLED = booleanPreferencesKey("overlay_auto_hide_enabled")
+        val OVERLAY_AUTO_HIDE_SECONDS = intPreferencesKey("overlay_auto_hide_seconds")
+        val MASCOT_VISUAL_STYLE = stringPreferencesKey("mascot_visual_style")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val SELECTED_FOCUS_TAGS = stringSetPreferencesKey("selected_focus_tags")
         val USER_NAME = stringPreferencesKey("user_name")
@@ -82,6 +85,9 @@ class RunsPreferences(private val context: Context) {
     val sleepScreenLockEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.SLEEP_SCREEN_LOCK_ENABLED] ?: true }
     val overlayEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.OVERLAY_ENABLED] ?: false }
     val overlaySizeDp: Flow<Int> = context.runsDataStore.data.map { it[Keys.OVERLAY_SIZE_DP] ?: 68 }
+    val overlayAutoHideEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.OVERLAY_AUTO_HIDE_ENABLED] ?: true }
+    val overlayAutoHideSeconds: Flow<Int> = context.runsDataStore.data.map { (it[Keys.OVERLAY_AUTO_HIDE_SECONDS] ?: 8).coerceIn(4, 30) }
+    val mascotVisualStyle: Flow<String> = context.runsDataStore.data.map { it[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS" }
     val onboardingCompleted: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
     val selectedFocusTags: Flow<Set<String>> = context.runsDataStore.data.map { it[Keys.SELECTED_FOCUS_TAGS] ?: emptySet() }
     val userName: Flow<String> = context.runsDataStore.data.map { it[Keys.USER_NAME] ?: "" }
@@ -246,6 +252,21 @@ class RunsPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setOverlayAutoHide(enabled: Boolean, seconds: Int? = null) {
+        context.runsDataStore.edit {
+            it[Keys.OVERLAY_AUTO_HIDE_ENABLED] = enabled
+            if (seconds != null) it[Keys.OVERLAY_AUTO_HIDE_SECONDS] = seconds.coerceIn(4, 30)
+        }
+    }
+
+    suspend fun setMascotVisualStyle(styleKey: String) {
+        context.runsDataStore.edit { it[Keys.MASCOT_VISUAL_STYLE] = styleKey }
+    }
+
+    suspend fun getMascotVisualStyleSnapshot(): String {
+        return context.runsDataStore.data.first()[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS"
+    }
+
     suspend fun isVpnDesiredActiveSnapshot(): Boolean {
         return context.runsDataStore.data.first()[Keys.VPN_DESIRED_ACTIVE] ?: false
     }
@@ -262,6 +283,9 @@ class RunsPreferences(private val context: Context) {
             restoreOverlayOnBoot = p[Keys.RESTORE_OVERLAY_ON_BOOT] ?: true,
             overlayEnabled = p[Keys.OVERLAY_ENABLED] ?: false,
             overlaySizeDp = (p[Keys.OVERLAY_SIZE_DP] ?: 68).coerceIn(52, 96),
+            overlayAutoHideEnabled = p[Keys.OVERLAY_AUTO_HIDE_ENABLED] ?: true,
+            overlayAutoHideSeconds = (p[Keys.OVERLAY_AUTO_HIDE_SECONDS] ?: 8).coerceIn(4, 30),
+            mascotVisualStyle = p[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS",
             bootNotifyEnabled = p[Keys.BOOT_NOTIFY_ENABLED] ?: true,
             notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
             mcpServer24hEnabled = p[Keys.MCP_SERVER_24H_ENABLED] ?: true
@@ -321,6 +345,9 @@ data class BootRestorePrefs(
     val restoreOverlayOnBoot: Boolean,
     val overlayEnabled: Boolean,
     val overlaySizeDp: Int,
+    val overlayAutoHideEnabled: Boolean = true,
+    val overlayAutoHideSeconds: Int = 8,
+    val mascotVisualStyle: String = "AURA_GLASS",
     val bootNotifyEnabled: Boolean,
     val notificationsEnabled: Boolean,
     val mcpServer24hEnabled: Boolean = true

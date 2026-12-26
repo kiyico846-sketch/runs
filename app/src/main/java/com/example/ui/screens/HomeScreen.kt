@@ -520,6 +520,9 @@ fun HomeScreen(
                             emotion = state.mascotEmotion,
                             size = 162.dp,
                             showArmsAndLegs = state.showArmsAndLegs,
+                            visualStyle = state.mascotVisualStyle,
+                            expression = state.mascotExpression,
+                            expressionSeq = state.mascotExpressionSeq,
                             onTap = {
                                 haptics.tap()
                                 onInteractMascot()

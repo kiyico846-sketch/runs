@@ -29,6 +29,13 @@ class RunsRepository(
     private val mascotCoachDao = db.mascotAndCoachDao()
     private val realtimeSyncJobs = mutableListOf<Job>()
 
+    /**
+     * Callback opcional (ex.: RunsApplication) para acordar o mascote flutuante
+     * imediatamente em infrações, alertas ou eventos do Coach.
+     */
+    @Volatile
+    var onMascotEventListener: ((trigger: String, emotion: String, message: String, expression: String?, wakeOverlay: Boolean) -> Unit)? = null
+
     // Fluxos de Proteção
     val domains: Flow<List<BlockedDomainEntity>> = protectionDao.observeDomains()
     val keywords: Flow<List<BlockedKeywordEntity>> = protectionDao.observeKeywords()
@@ -440,15 +447,25 @@ class RunsRepository(
     }
 
     // Mascote
-    suspend fun recordMascotEvent(trigger: String, emotion: String, message: String) {
+    suspend fun recordMascotEvent(
+        trigger: String,
+        emotion: String,
+        message: String,
+        expression: String? = null,
+        wakeOverlay: Boolean? = null
+    ) {
         mascotCoachDao.insertMascotEvent(
             MascotEventEntity(triggerEvent = trigger, resultingEmotion = emotion, message = message)
         )
         mascotCoachDao.updateMascotState(emotion = emotion, message = message)
+        val shouldWake = wakeOverlay ?: com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent(trigger, emotion)
+        val resolvedExpr = expression ?: com.example.mascot.MascotStateMachine.expressionForEvent(trigger, emotion).key
+        onMascotEventListener?.invoke(trigger, emotion, message, resolvedExpr, shouldWake)
     }
 
-    suspend fun setMascotEmotion(emotion: String, message: String) {
+    suspend fun setMascotEmotion(emotion: String, message: String, expression: String? = null) {
         mascotCoachDao.updateMascotState(emotion = emotion, message = message)
+        onMascotEventListener?.invoke("MOOD_CHANGED", emotion, message, expression, false)
     }
 
     suspend fun updateMascotName(name: String) {

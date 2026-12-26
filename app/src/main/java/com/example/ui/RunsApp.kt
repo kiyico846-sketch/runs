@@ -523,6 +523,8 @@ fun RunsApp(
                                             expandPersistenceTrigger = expandPersistenceTrigger,
                                             onSetThemeMode = viewModel::setThemeMode,
                                             onPreviewEmotion = viewModel::previewEmotion,
+                                            onSetMascotVisualStyle = viewModel::setMascotVisualStyle,
+                                            onTriggerMascotExpression = viewModel::triggerMascotExpression,
                                             onToggleArmsAndLegs = viewModel::toggleArmsAndLegs,
                                             onToggleOverlay = { enabled ->
                                                 when {
@@ -534,6 +536,9 @@ fun RunsApp(
                                                 }
                                             },
                                             onOverlaySizeChange = { dp -> viewModel.setOverlaySize(context, dp) },
+                                            onSetOverlayAutoHide = { enabled, seconds ->
+                                                viewModel.setOverlayAutoHide(context, enabled, seconds)
+                                            },
                                             onToggleAutoStartBoot = { enabled ->
                                                 if (!enabled) {
                                                     guardCriticalDisable("Desativar início após reinício") {

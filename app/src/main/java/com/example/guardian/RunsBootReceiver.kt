@@ -51,7 +51,14 @@ class RunsBootReceiver : BroadcastReceiver() {
                                 app.repository.mascotProfile.firstOrNull()?.emotion
                             }.getOrNull() ?: "FELIZ"
                             runCatching {
-                                FloatingMascotOverlayService.start(context, cfg.overlaySizeDp, emotionKey)
+                                FloatingMascotOverlayService.start(
+                                    context = context,
+                                    sizeDp = cfg.overlaySizeDp,
+                                    emotionKey = emotionKey,
+                                    styleKey = cfg.mascotVisualStyle,
+                                    autoHideEnabled = cfg.overlayAutoHideEnabled,
+                                    autoHideSeconds = cfg.overlayAutoHideSeconds
+                                )
                             }.onSuccess {
                                 restored.add("mascote flutuante")
                             }.onFailure {

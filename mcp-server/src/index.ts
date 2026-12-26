@@ -1,7 +1,7 @@
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { FirebaseIdentityVerifier } from "./firebaseAuth.js";
-import { FirestoreRestReader } from "./firestoreClient.js";
+import { FirestoreRestReader, FirestoreRestWriter } from "./firestoreClient.js";
 import { createLogger } from "./logger.js";
 
 const logger = createLogger();
@@ -16,8 +16,12 @@ function main(): void {
     config.firebaseProjectId,
     config.firestoreDatabaseId,
   );
+  const dataWriter = new FirestoreRestWriter(
+    config.firebaseProjectId,
+    config.firestoreDatabaseId,
+  );
 
-  const { app } = createApp({ config, identityVerifier, dataReader, logger });
+  const { app } = createApp({ config, identityVerifier, dataReader, dataWriter, logger });
 
   const server = app.listen(config.port, "0.0.0.0", () => {
     logger.info("Runs remote MCP server started", {

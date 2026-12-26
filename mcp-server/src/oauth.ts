@@ -13,7 +13,7 @@ import type { IdentityVerifier } from "./firebaseAuth.js";
 import type { Logger } from "./logger.js";
 import { renderConsentPage, renderErrorPage } from "./consentPage.js";
 
-export const SUPPORTED_SCOPES = ["mcp:read"] as const;
+export const SUPPORTED_SCOPES = ["mcp:read", "agent:write"] as const;
 const CSRF_COOKIE_NAME = "runs_oauth_csrf";
 const MAX_TRACKED_HASHES = 20_000;
 
@@ -266,7 +266,7 @@ export class OAuthServer {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: authMethod,
-      scope: "mcp:read",
+      scope: "mcp:read agent:write",
     };
     if (issuedSecret) {
       responseBody.client_secret = issuedSecret;
@@ -356,7 +356,13 @@ export class OAuthServer {
       return;
     }
 
-    const scope = "mcp:read";
+    const requestedScopeRaw = typeof req.query.scope === "string" ? req.query.scope.trim() : "";
+    const requestedTokens = requestedScopeRaw
+      ? requestedScopeRaw.split(/\s+/).filter((s) => SUPPORTED_SCOPES.includes(s as (typeof SUPPORTED_SCOPES)[number]))
+      : [];
+    const scopeSet = new Set<string>(requestedTokens.length > 0 ? requestedTokens : ["mcp:read", "agent:write"]);
+    scopeSet.add("mcp:read");
+    const scope = [...scopeSet].join(" ");
     const csrfToken = randomToken(24);
     const consentPayload: ConsentSessionPayload = {
       clientId,
@@ -699,10 +705,15 @@ export class OAuthServer {
     if (!isAllowedResource(payload.resource, this.config)) {
       return null;
     }
-    if (payload.scope !== "mcp:read") {
+    const scopes = payload.scope.split(/\s+/).filter(Boolean);
+    if (!scopes.includes("mcp:read")) {
       return null;
     }
     return payload;
+  }
+
+  hasScope(payload: AccessTokenPayload, required: "mcp:read" | "agent:write"): boolean {
+    return payload.scope.split(/\s+/).includes(required);
   }
 
   private mintTokenPair(

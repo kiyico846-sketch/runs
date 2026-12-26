@@ -149,20 +149,133 @@ class RunsCoachBackgroundService : Service() {
                                 }
                                 val payload = runCatching { JSONObject(cmd.payloadJson) }.getOrDefault(JSONObject())
                                 val outcome = when (cmd.actionType) {
+                                    "SET_MASCOT_MOOD" -> {
+                                        val emotion = payload.optString("emotion", "FELIZ").uppercase()
+                                        val expression = payload.optString("expression", "blink").ifBlank { "blink" }
+                                        val message = payload.optString("message", "").trim()
+                                        val wakeOverlay = payload.optBoolean("wakeOverlay", true)
+                                        val autoHideSec = payload.optInt("autoHideSeconds", 0).takeIf { it in 4..30 }
+                                        val displayMsg = message.ifBlank {
+                                            com.example.mascot.MascotEmotion.fromKey(emotion).defaultMessage
+                                        }
+                                        app.repository.setMascotEmotion(emotion, displayMsg, expression)
+                                        val styleKey = app.preferences.getMascotVisualStyleSnapshot()
+                                        if (wakeOverlay) {
+                                            com.example.mascot.FloatingMascotOverlayService.wake(
+                                                context = this@RunsCoachBackgroundService,
+                                                emotionKey = emotion,
+                                                message = message.ifBlank { null },
+                                                expressionKey = expression,
+                                                styleKey = styleKey,
+                                                autoHideSeconds = autoHideSec
+                                            )
+                                        } else {
+                                            com.example.mascot.FloatingMascotOverlayService.update(
+                                                context = this@RunsCoachBackgroundService,
+                                                sizeDp = app.preferences.getBootRestoreSnapshot().overlaySizeDp,
+                                                emotionKey = emotion,
+                                                styleKey = styleKey,
+                                                expressionKey = expression,
+                                                message = message.ifBlank { null },
+                                                autoHideSeconds = autoHideSec
+                                            )
+                                        }
+                                        app.repository.recordMascotEvent(
+                                            trigger = "REMOTE_MOOD",
+                                            emotion = emotion,
+                                            message = displayMsg,
+                                            expression = expression,
+                                            wakeOverlay = false
+                                        )
+                                        "EXECUTADO"
+                                    }
+                                    "SHOW_OVERLAY_MESSAGE" -> {
+                                        val message = payload.optString("message", "").trim().take(160)
+                                        val emotion = payload.optString("emotion", "FALANDO").uppercase()
+                                        val expression = payload.optString("expression", "wave").ifBlank { "wave" }
+                                        val wakeOverlay = payload.optBoolean("wakeOverlay", true)
+                                        val autoHideSec = payload.optInt("autoHideSeconds", 0).takeIf { it in 4..30 }
+                                        if (message.isNotBlank()) {
+                                            app.repository.addCoachMessage("coach", message, emotion)
+                                            app.repository.recordMascotEvent(
+                                                trigger = "REMOTE_MESSAGE",
+                                                emotion = emotion,
+                                                message = message,
+                                                expression = expression,
+                                                wakeOverlay = false
+                                            )
+                                            if (wakeOverlay) {
+                                                com.example.mascot.FloatingMascotOverlayService.wake(
+                                                    context = this@RunsCoachBackgroundService,
+                                                    emotionKey = emotion,
+                                                    message = message,
+                                                    expressionKey = expression,
+                                                    styleKey = app.preferences.getMascotVisualStyleSnapshot(),
+                                                    autoHideSeconds = autoHideSec
+                                                )
+                                            }
+                                            "EXECUTADO"
+                                        } else {
+                                            "RECUSADO"
+                                        }
+                                    }
+                                    "TRIGGER_WARNING", "BLOCK_NOW" -> {
+                                        val target = payload.optString("target", "Ação externa").trim().take(80).ifBlank { "Ação externa" }
+                                        val reason = payload.optString("reason", "Atenção: ação bloqueada pelo seu Coach IA.").trim().take(180)
+                                        val emotion = payload.optString("emotion", "ALERTA").uppercase()
+                                        val launchShield = payload.optBoolean("launchShield", cmd.actionType == "BLOCK_NOW")
+                                        app.repository.logEvent(
+                                            if (cmd.actionType == "BLOCK_NOW") "APP_BLOCKED" else "LIMIT_EXCEEDED",
+                                            target,
+                                            reason
+                                        )
+                                        app.repository.recordMascotEvent(
+                                            trigger = "REMOTE_ALERT",
+                                            emotion = emotion,
+                                            message = reason,
+                                            expression = com.example.mascot.MascotExpression.ALERT_PULSE.key,
+                                            wakeOverlay = false
+                                        )
+                                        com.example.mascot.FloatingMascotOverlayService.wake(
+                                            context = this@RunsCoachBackgroundService,
+                                            emotionKey = emotion,
+                                            message = reason,
+                                            expressionKey = com.example.mascot.MascotExpression.ALERT_PULSE.key,
+                                            styleKey = app.preferences.getMascotVisualStyleSnapshot()
+                                        )
+                                        if (cmd.actionType == "BLOCK_NOW" && launchShield) {
+                                            ContentShieldActivity.launch(
+                                                context = this@RunsCoachBackgroundService,
+                                                blockedTarget = target,
+                                                reason = reason
+                                            )
+                                        }
+                                        "EXECUTADO"
+                                    }
                                     "TRIGGER_SLEEP" -> {
                                         RunsDeviceAdminReceiver.lockDeviceScreenNow(this@RunsCoachBackgroundService)
                                         app.repository.recordMascotEvent(
                                             "BEDTIME_STARTED",
                                             "DORMINDO",
-                                            "Coach ativou o Modo Sono."
+                                            "Coach ativou o Modo Sono.",
+                                            expression = com.example.mascot.MascotExpression.BLINK.key,
+                                            wakeOverlay = true
                                         )
                                         "EXECUTADO"
                                     }
                                     "START_FOCUS" -> {
                                         val mins = payload.optInt("minutes", 25).coerceIn(5, 180)
                                         val endMs = System.currentTimeMillis() + mins * 60_000L
-                                        app.preferences.saveFocusSession(endMs, mins, payload.optString("label", "Coach 24h"))
+                                        val label = payload.optString("label", "Coach 24h")
+                                        app.preferences.saveFocusSession(endMs, mins, label)
                                         app.repository.logEvent("FOCUS_STARTED", "Coach 24h", "Sessão iniciada pelo agente ($mins min)", mins)
+                                        app.repository.recordMascotEvent(
+                                            "FOCUS_STARTED",
+                                            "OUVINDO",
+                                            "Foco de $mins min iniciado pelo Coach!",
+                                            expression = com.example.mascot.MascotExpression.SMILE.key,
+                                            wakeOverlay = true
+                                        )
                                         "EXECUTADO"
                                     }
                                     else -> {
@@ -278,6 +391,13 @@ class RunsCoachBackgroundService : Service() {
             schedule.endMinute
         )
         app.repository.logEvent("APP_BLOCKED", label, "Bloqueado no Modo Sono (${schedule.title})")
+        app.repository.recordMascotEvent(
+            trigger = "APP_BLOCKED",
+            emotion = "SUSPEITO",
+            message = "$label bloqueado no Modo Sono.",
+            expression = com.example.mascot.MascotExpression.ALERT_PULSE.key,
+            wakeOverlay = true
+        )
         SleepShieldActivity.launch(
             context = this@RunsCoachBackgroundService,
             blockedAppName = label,
