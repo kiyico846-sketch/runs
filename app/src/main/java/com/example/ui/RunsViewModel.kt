@@ -9,10 +9,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.RunsApplication
+import com.example.assistant.RunsAssistantHelper
 import com.example.data.cloud.RunsCloudRepository
 import com.example.data.local.*
 import com.example.guardian.InstalledAppInfo
 import com.example.guardian.PinSecurityManager
+import com.example.guardian.RunsBrowserShieldService
 import com.example.guardian.RunsCoachBackgroundService
 import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
@@ -44,7 +46,10 @@ data class SystemPermissionsState(
     val hasOverlayPermission: Boolean = false,
     val isDeviceAdminActive: Boolean = false,
     val hasNotificationPermission: Boolean = true,
-    val isIgnoringBatteryOptimizations: Boolean = false
+    val isIgnoringBatteryOptimizations: Boolean = false,
+    val isBrowserShieldEnabled: Boolean = false,
+    val isAssistantRoleAvailable: Boolean = false,
+    val isDefaultAssistantHeld: Boolean = false
 )
 
 sealed class UpdateDownloadState {
@@ -273,7 +278,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             ) { restoreOv, bootNotify, updUrl, autoChk, dismissed ->
                 PersistenceUpdateTuple(restoreOv, bootNotify, updUrl, autoChk, dismissed)
             }.collect { tuple ->
-                val effectiveSource = tuple.updateSourceUrl.ifBlank { BuildConfig.DEFAULT_UPDATE_REPO }
+                val effectiveSource = BuildConfig.DEFAULT_UPDATE_REPO
                 _uiState.update {
                     it.copy(
                         restoreOverlayOnBoot = tuple.restoreOverlayOnBoot,
@@ -508,7 +513,10 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 hasOverlayPermission = Settings.canDrawOverlays(ctx),
                 isDeviceAdminActive = RunsDeviceAdminReceiver.isActive(ctx),
                 hasNotificationPermission = RunsSystemAlerts.hasNotificationPermission(ctx),
-                isIgnoringBatteryOptimizations = RunsSystemAlerts.isIgnoringBatteryOptimizations(ctx)
+                isIgnoringBatteryOptimizations = RunsSystemAlerts.isIgnoringBatteryOptimizations(ctx),
+                isBrowserShieldEnabled = RunsBrowserShieldService.isEnabledInSystem(ctx),
+                isAssistantRoleAvailable = RunsAssistantHelper.isAssistantRoleAvailable(ctx),
+                isDefaultAssistantHeld = RunsAssistantHelper.isDefaultAssistantHeld(ctx)
             )
             _permissions.value = perms
             _installedApps.value = UsageStatsHelper.getLaunchableApps(ctx)
@@ -558,11 +566,17 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             if (lastSyncedUid != uid) {
                 lastSyncedUid = uid
                 repo.syncWithCloudOnLogin(uid, displayName)
+                repo.startRealtimeCloudSync(viewModelScope)
             }
             if (prefs.isMcpServer24hEnabledSnapshot()) {
                 RunsCoachBackgroundService.start(context.applicationContext)
             }
         }
+    }
+
+    override fun onCleared() {
+        repo.stopRealtimeCloudSync()
+        super.onCleared()
     }
 
     fun copyToClipboard(context: Context, label: String, text: String, feedback: String) {
@@ -1165,9 +1179,9 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             val ok = repo.addDomain(rawDomain, category)
             if (ok) {
                 RunsVpnService.reloadRules(context)
-                showToast("Domínio adicionado à lista local.")
+                showToast("Site ou link adicionado ao bloqueio imediato.")
             } else {
-                showToast("Informe um domínio válido (ex.: exemplo.com).")
+                showToast("Informe um domínio ou link válido (ex.: exemplo.com).")
             }
         }
     }
@@ -1289,7 +1303,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         val dur = _uiState.value.focusDurationMin
         val label = _uiState.value.focusLabel
         prefs.clearFocusSession()
-        repo.logEvent("FOCUS_COMPLETED", label, "Sessão concluída ($dur min)", dur)
+        repo.recordFocusCompleted(label, dur, source = "app")
         repo.unlockAchievement("FIRST_FOCUS")
         repo.recordMascotEvent("FOCUS_COMPLETED", "CELEBRANDO", "Parabéns! Você completou $dur min de foco!")
         showToast("Sessão de foco concluída!")

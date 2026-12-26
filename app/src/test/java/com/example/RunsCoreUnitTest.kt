@@ -134,4 +134,155 @@ class RunsCoreUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun updateChecker_resolvesGitHubCascadeAndArrayFallback() {
+        val urls = AppUpdateChecker.resolveSourceUrls("kiyico846-sketch/runs")
+        assertEquals(
+            listOf(
+                "https://api.github.com/repos/kiyico846-sketch/runs/releases/latest",
+                "https://api.github.com/repos/kiyico846-sketch/runs/releases?per_page=10",
+                "https://raw.githubusercontent.com/kiyico846-sketch/runs/main/update.json"
+            ),
+            urls
+        )
+
+        val releasesArrayJson = """
+            [
+              {
+                "tag_name": "v2.0.0-draft",
+                "draft": true,
+                "html_url": "https://github.com/kiyico846-sketch/runs/releases/tag/v2.0.0-draft"
+              },
+              {
+                "tag_name": "v1.4.0",
+                "draft": false,
+                "body": "Escudo imediato e coach 24h",
+                "html_url": "https://github.com/kiyico846-sketch/runs/releases/tag/v1.4.0",
+                "assets": [
+                  {"name": "runs-release.apk", "browser_download_url": "https://github.com/kiyico846-sketch/runs/releases/download/v1.4.0/runs-release.apk"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val parsed = AppUpdateChecker.parseResponse(
+            releasesArrayJson,
+            "https://api.github.com/repos/kiyico846-sketch/runs/releases?per_page=10"
+        )
+        assertNotNull(parsed)
+        assertEquals("1.4.0", parsed!!.versionName)
+        assertTrue(parsed.isDirectApk)
+        assertTrue(parsed.downloadUrl.endsWith("runs-release.apk"))
+    }
+
+    @Test
+    fun dnsRuleMatcher_blocksUrlSearchesAccentedKeywordsAndOpenTabs() {
+        val domains = setOf("pornhub.com", "bet365.com")
+        val keywords = setOf("apostas esportivas", "conteúdo adulto", "casino", "youtube.com/shorts")
+
+        val searchMatch = DnsRuleMatcher.matchUrlOrTextDetailed(
+            rawUrlOrBar = "https://www.google.com/search?q=melhor+casa+de+apostas+esportivas+online",
+            pageTitle = "Pesquisa Google",
+            blockedDomains = domains,
+            blockedKeywords = keywords
+        )
+        assertNotNull(searchMatch)
+        assertEquals("keyword", searchMatch!!.kind)
+        assertEquals("apostas esportivas", searchMatch.ruleKey)
+
+        val accentedMatch = DnsRuleMatcher.matchUrlOrTextDetailed(
+            rawUrlOrBar = "google.com/search?q=conteudo%20adulto%20gratis",
+            pageTitle = "",
+            blockedDomains = domains,
+            blockedKeywords = keywords
+        )
+        assertNotNull(accentedMatch)
+        assertEquals("conteúdo adulto", accentedMatch!!.ruleKey)
+
+        val linkMatch = DnsRuleMatcher.matchUrlOrTextDetailed(
+            rawUrlOrBar = "https://m.youtube.com/shorts/abc123",
+            pageTitle = "YouTube Shorts",
+            blockedDomains = domains,
+            blockedKeywords = keywords
+        )
+        assertNotNull(linkMatch)
+        assertEquals("youtube.com/shorts", linkMatch!!.ruleKey)
+
+        val openTabMatch = DnsRuleMatcher.matchUrlOrTextDetailed(
+            rawUrlOrBar = "about:blank",
+            pageTitle = "Bet365 - Casino Online",
+            blockedDomains = domains,
+            blockedKeywords = keywords
+        )
+        assertNotNull(openTabMatch)
+        assertEquals("casino", openTabMatch!!.ruleKey)
+
+        val safeSearch = DnsRuleMatcher.matchUrlOrTextDetailed(
+            rawUrlOrBar = "https://developer.android.com/jetpack/compose",
+            pageTitle = "Jetpack Compose | Android Developers",
+            blockedDomains = domains,
+            blockedKeywords = keywords
+        )
+        assertNull(safeSearch)
+    }
+
+    @Test
+    fun dnsRuleMatcher_blocksKnownDohAndBuildsTtlZeroSinkholeAndIpv6Packet() {
+        val domains = setOf("pornhub.com")
+        val dohMatch = DnsRuleMatcher.matchDomainDetailed(
+            queriedDomain = "dns.google",
+            blockedDomains = domains,
+            blockedKeywords = emptySet(),
+            blockKnownDoh = true
+        )
+        assertNotNull(dohMatch)
+        assertEquals("doh", dohMatch!!.kind)
+
+        val queryA = byteArrayOf(
+            0x22, 0x11,
+            0x01, 0x00,
+            0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x07, 'e'.code.toByte(), 'x'.code.toByte(), 'e'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'o'.code.toByte(),
+            0x03, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            0x00,
+            0x00, 0x01, // A
+            0x00, 0x01  // IN
+        )
+        val sinkholeA = DnsRuleMatcher.buildSinkholeResponse(queryA, queryA.size)
+        assertEquals(queryA.size + 16, sinkholeA.size)
+        assertEquals(0x80.toByte(), sinkholeA[3]) // RCODE=0 (NOERROR)
+        assertEquals(1.toByte(), sinkholeA[7]) // ANCOUNT=1
+        // Últimos 4 bytes (RDATA) devem ser 0.0.0.0
+        assertEquals(0.toByte(), sinkholeA[sinkholeA.size - 1])
+        assertEquals(0.toByte(), sinkholeA[sinkholeA.size - 4])
+
+        // Pacote IPv6 + UDP sintético para verificar inversão e checksum não-nulo
+        val reqV6 = ByteArray(48 + queryA.size)
+        reqV6[0] = 0x60.toByte()
+        reqV6[6] = 17.toByte()
+        reqV6[23] = 1.toByte() // src ::1
+        reqV6[39] = 2.toByte() // dst ::2
+        reqV6[40] = 0xD0.toByte()
+        reqV6[41] = 0x01.toByte()
+        reqV6[43] = 53.toByte()
+        val respV6 = DnsRuleMatcher.wrapIpv6DnsResponsePacket(reqV6, sinkholeA)
+        assertEquals(0x60.toByte(), respV6[0])
+        assertEquals(2.toByte(), respV6[23]) // src invertido = ::2
+        assertEquals(1.toByte(), respV6[39]) // dst invertido = ::1
+        assertEquals(53.toByte(), respV6[41]) // src port = 53
+        val udpChecksum = ((respV6[46].toInt() and 0xFF) shl 8) or (respV6[47].toInt() and 0xFF)
+        assertTrue(udpChecksum != 0)
+    }
+
+    @Test
+    fun repository_extractsSpecificUrlPatternsOnlyWhenPathPresent() {
+        assertEquals(
+            "youtube.com/shorts",
+            RunsRepository.extractSpecificUrlPattern("https://www.youtube.com/shorts/", "youtube.com")
+        )
+        assertNull(
+            RunsRepository.extractSpecificUrlPattern("https://pornhub.com/", "pornhub.com")
+        )
+    }
 }

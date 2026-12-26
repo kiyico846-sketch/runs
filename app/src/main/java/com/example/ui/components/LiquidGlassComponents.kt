@@ -270,24 +270,41 @@ fun LiquidGlassCapsuleBar(
         }
     }
 
-    // Cores calibradas para o vidro translúcido e os ícones dual-layer
+    // Cores calibradas para o vidro translúcido, reflexos Fresnel e os ícones dual-layer
     val baseGlassBrush = Brush.verticalGradient(
         if (isDark) {
-            listOf(Color(0xEB222633), Color(0xDD151822), Color(0xE81C202C))
+            listOf(Color(0xF0252B3B), Color(0xDC131722), Color(0xEA1D2230))
         } else {
-            listOf(Color(0xEBFFFFFF), Color(0xDBFFFFFF), Color(0xE6FFFFFF))
+            listOf(Color(0xF2FFFFFF), Color(0xD8F8FAFF), Color(0xECFFFFFF))
         }
     )
-    val baseSpecularRingBrush = Brush.verticalGradient(
-        if (isDark) {
-            listOf(Color(0x88FFFFFF), Color(0x26FFFFFF), Color(0x66FFFFFF))
+    val baseSpecularRingBrush = Brush.sweepGradient(
+        colorStops = if (isDark) {
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.24f),
+                0.18f to Color.White.copy(alpha = 0.54f),
+                0.35f to Color(0xFF38BDF8).copy(alpha = 0.36f),
+                0.50f to Color.White.copy(alpha = 0.20f),
+                0.68f to Color.White.copy(alpha = 0.62f),
+                0.85f to Color(0xFF818CF8).copy(alpha = 0.28f),
+                1.00f to Color.White.copy(alpha = 0.24f)
+            )
         } else {
-            listOf(Color(0xF5FFFFFF), Color(0x47FFFFFF), Color(0xDBFFFFFF))
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.62f),
+                0.20f to Color.White.copy(alpha = 0.96f),
+                0.36f to Color(0xFF7DD3FC).copy(alpha = 0.55f),
+                0.50f to Color.White.copy(alpha = 0.52f),
+                0.70f to Color.White.copy(alpha = 0.98f),
+                0.86f to Color(0xFFA5B4FC).copy(alpha = 0.42f),
+                1.00f to Color.White.copy(alpha = 0.62f)
+            )
         }
     )
     val baseTintColor = if (isDark) Color(0xFFF4F4F5) else Color(0xFF09090B)
     val activeBlueTint = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)
-    val restFillColor = if (isDark) Color(0x28FFFFFF) else Color(0x11000000)
+    val restFillBrushTop = if (isDark) Color(0x36FFFFFF) else Color(0x18007AFF)
+    val restFillBrushBottom = if (isDark) Color(0x1A93C5FD) else Color(0x0D38BDF8)
 
     // Geometria calculada em tempo real da gota Liquid Glass
     val visualLift = physics.lift.coerceIn(0f, 1f)
@@ -433,34 +450,68 @@ fun LiquidGlassCapsuleBar(
                     }
                 }
         ) {
-            // Base de vidro translúcido da cápsula + reflexos simétricos
+            // Base de vidro translúcido da cápsula com sombra dupla (ambiente + contato) e reflexos especulares
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .drawBehind {
+                        val cr = CornerRadius(32.dp.toPx(), 32.dp.toPx())
+                        // Sombra ambiente difusa
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = if (isDark) 0.44f else 0.14f),
+                            topLeft = Offset(0f, 8.dp.toPx()),
+                            size = size,
+                            cornerRadius = cr
+                        )
+                        // Sombra de contato nítida logo abaixo da cápsula
+                        drawRoundRect(
+                            color = Color(0xFF0055D4).copy(alpha = if (isDark) 0.18f else 0.08f),
+                            topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
+                            size = Size((size.width - 4.dp.toPx()).coerceAtLeast(0f), size.height),
+                            cornerRadius = cr
+                        )
+                    }
                     .shadow(
-                        elevation = if (isDark) 18.dp else 16.dp,
+                        elevation = if (isDark) 20.dp else 18.dp,
                         shape = RoundedCornerShape(32.dp),
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.22f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.42f else 0.14f)
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.56f else 0.22f),
+                        spotColor = Color(0xFF0A84FF).copy(alpha = if (isDark) 0.26f else 0.14f)
                     )
                     .clip(RoundedCornerShape(32.dp))
                     .background(baseGlassBrush)
                     .border(
-                        width = 1.25.dp,
+                        width = 1.35.dp,
                         brush = baseSpecularRingBrush,
                         shape = RoundedCornerShape(32.dp)
                     )
                     .drawBehind {
-                        // Brilho especular interno superior e inferior
+                        val cr = CornerRadius(32.dp.toPx(), 32.dp.toPx())
+                        // Profundidade líquida interna superior e inferior
                         drawRoundRect(
                             brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.14f else 0.55f),
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = if (isDark) 0.07f else 0.28f)
+                                colorStops = arrayOf(
+                                    0.00f to Color.White.copy(alpha = if (isDark) 0.18f else 0.68f),
+                                    0.26f to Color.White.copy(alpha = if (isDark) 0.05f else 0.18f),
+                                    0.72f to Color.Transparent,
+                                    1.00f to Color.White.copy(alpha = if (isDark) 0.09f else 0.34f)
                                 )
                             ),
-                            cornerRadius = CornerRadius(32.dp.toPx(), 32.dp.toPx())
+                            cornerRadius = cr
+                        )
+                        // Cáustica superior em arco fino
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.08f to Color.Transparent,
+                                    0.32f to Color.White.copy(alpha = if (isDark) 0.36f else 0.85f),
+                                    0.68f to Color.White.copy(alpha = if (isDark) 0.30f else 0.78f),
+                                    0.92f to Color.Transparent
+                                )
+                            ),
+                            start = Offset(22.dp.toPx(), 1.25.dp.toPx()),
+                            end = Offset(size.width - 22.dp.toPx(), 1.25.dp.toPx()),
+                            strokeWidth = 1.1.dp.toPx(),
+                            cap = StrokeCap.Round
                         )
                     }
             )
@@ -514,20 +565,37 @@ fun LiquidGlassCapsuleBar(
                     }
                 }
 
-                // Fundo de repouso discreto + conteúdo azul ampliado recortado na gota
+                // Fundo de repouso discreto com refração suave + conteúdo azul ampliado recortado na gota
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
                             if (restFillAlpha > 0.01f) {
+                                // Preenchimento vítreo suave da pílula ativa em repouso
                                 drawRoundRect(
-                                    color = restFillColor.copy(alpha = restFillColor.alpha * restFillAlpha),
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            restFillBrushTop.copy(alpha = restFillBrushTop.alpha * restFillAlpha),
+                                            restFillBrushBottom.copy(alpha = restFillBrushBottom.alpha * restFillAlpha)
+                                        ),
+                                        startY = lensBy,
+                                        endY = lensBy + lensHeight
+                                    ),
                                     topLeft = Offset(lensBx, lensBy),
                                     size = Size(lensWidth, lensHeight),
                                     cornerRadius = CornerRadius(lensRadius, lensRadius)
                                 )
+                                // Borda chanfrada especular discreta em repouso
                                 drawRoundRect(
-                                    color = Color.White.copy(alpha = (if (isDark) 0.14f else 0.52f) * restFillAlpha),
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = (if (isDark) 0.28f else 0.72f) * restFillAlpha),
+                                            Color(0xFF38BDF8).copy(alpha = (if (isDark) 0.14f else 0.22f) * restFillAlpha),
+                                            Color.White.copy(alpha = (if (isDark) 0.16f else 0.42f) * restFillAlpha)
+                                        ),
+                                        startY = lensBy,
+                                        endY = lensBy + lensHeight
+                                    ),
                                     topLeft = Offset(lensBx + 0.5f, lensBy + 0.5f),
                                     size = Size((lensWidth - 1f).coerceAtLeast(0f), (lensHeight - 1f).coerceAtLeast(0f)),
                                     cornerRadius = CornerRadius(lensRadius, lensRadius),
@@ -538,16 +606,16 @@ fun LiquidGlassCapsuleBar(
                         .drawWithContent {
                             clipPath(dropletPath) {
                                 if (glassShellAlpha > 0.01f) {
-                                    // Leve refração luminosa radial na gota elevada
+                                    // Refração luminosa radial na gota elevada
                                     drawRect(
                                         brush = Brush.radialGradient(
                                             colorStops = arrayOf(
-                                                0.0f to Color.White.copy(alpha = 0.02f * glassShellAlpha),
-                                                0.55f to Color.White.copy(alpha = 0.09f * glassShellAlpha),
-                                                1.0f to Color.White.copy(alpha = 0.24f * glassShellAlpha)
+                                                0.0f to Color.White.copy(alpha = 0.03f * glassShellAlpha),
+                                                0.52f to Color(0xFF7DD3FC).copy(alpha = 0.10f * glassShellAlpha),
+                                                1.0f to Color.White.copy(alpha = 0.30f * glassShellAlpha)
                                             ),
                                             center = Offset(physics.x, barH / 2f),
-                                            radius = maxOf(lensWidth, lensHeight) * 0.62f
+                                            radius = maxOf(lensWidth, lensHeight) * 0.64f
                                         )
                                     )
                                 }
@@ -663,10 +731,10 @@ fun LiquidGlassCapsuleBar(
                 .size(62.dp)
                 .scale(actionScale)
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 18.dp,
                     shape = CircleShape,
-                    ambientColor = activeBlueTint.copy(alpha = 0.42f),
-                    spotColor = activeBlueTint.copy(alpha = 0.34f)
+                    ambientColor = activeBlueTint.copy(alpha = 0.48f),
+                    spotColor = Color(0xFF38BDF8).copy(alpha = 0.36f)
                 )
                 .clip(CircleShape)
                 .clickable(
@@ -681,9 +749,15 @@ fun LiquidGlassCapsuleBar(
             shape = CircleShape,
             color = activeBlueTint,
             border = BorderStroke(
-                width = 1.25.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.68f), Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.48f))
+                width = 1.35.dp,
+                brush = Brush.sweepGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.White.copy(alpha = 0.35f),
+                        0.22f to Color.White.copy(alpha = 0.85f),
+                        0.45f to Color(0xFFBAE6FD).copy(alpha = 0.60f),
+                        0.72f to Color.White.copy(alpha = 0.72f),
+                        1.00f to Color.White.copy(alpha = 0.35f)
+                    )
                 )
             )
         ) {
@@ -691,25 +765,37 @@ fun LiquidGlassCapsuleBar(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = 0.22f),
-                                0.65f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.10f)
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF38BDF8).copy(alpha = 0.38f),
+                                activeBlueTint,
+                                Color(0xFF0055D4)
                             )
                         )
                     )
                     .drawBehind {
+                        // Cáustica radial interna e brilho lateral
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = 0.28f),
+                                    0.58f to Color.Transparent,
+                                    1.0f to Color.Black.copy(alpha = 0.14f)
+                                ),
+                                center = Offset(size.width * 0.36f, size.height * 0.28f),
+                                radius = size.width * 0.75f
+                            )
+                        )
                         drawCircle(
                             brush = Brush.horizontalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color(0xFF7DD3FC).copy(alpha = 0.35f),
+                                    0.0f to Color(0xFF7DD3FC).copy(alpha = 0.44f),
                                     0.25f to Color.Transparent,
                                     0.75f to Color.Transparent,
-                                    1.0f to Color(0xFFFDBA74).copy(alpha = 0.28f)
+                                    1.0f to Color(0xFFFDBA74).copy(alpha = 0.32f)
                                 )
                             ),
-                            style = Stroke(width = 1.4.dp.toPx())
+                            style = Stroke(width = 1.5.dp.toPx())
                         )
                     },
                 contentAlignment = Alignment.Center

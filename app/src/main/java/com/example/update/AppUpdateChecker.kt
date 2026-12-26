@@ -63,6 +63,40 @@ object AppUpdateChecker {
         RegexOption.IGNORE_CASE
     )
 
+    fun resolveGitHubSlug(rawInput: String): Pair<String, String>? {
+        val clean = rawInput.trim()
+        if (clean.isEmpty()) return null
+        if (repoSlugRegex.matches(clean)) {
+            val parts = clean.split('/', limit = 2)
+            return parts[0] to parts[1].removeSuffix(".git")
+        }
+        val ghMatch = githubUrlRegex.matchEntire(clean)
+        if (ghMatch != null) {
+            return ghMatch.groupValues[1] to ghMatch.groupValues[2].removeSuffix(".git")
+        }
+        return null
+    }
+
+    /**
+     * Retorna os endpoints candidatos em cascata para atualizações zero-link:
+     * 1) /releases/latest (GitHub Releases oficial)
+     * 2) /releases?per_page=10 (inclui pré-releases / tags publicadas)
+     * 3) raw.githubusercontent.com/<owner>/<repo>/main/update.json
+     */
+    fun resolveSourceUrls(rawInput: String): List<String> {
+        val slug = resolveGitHubSlug(rawInput)
+        if (slug != null) {
+            val (owner, repo) = slug
+            return listOf(
+                "https://api.github.com/repos/$owner/$repo/releases/latest",
+                "https://api.github.com/repos/$owner/$repo/releases?per_page=10",
+                "https://raw.githubusercontent.com/$owner/$repo/main/update.json"
+            )
+        }
+        val single = resolveSourceUrl(rawInput) ?: return emptyList()
+        return listOf(single)
+    }
+
     /**
      * Normaliza a entrada do usuário:
      * - "usuario/repositorio" -> API GitHub Releases latest
@@ -73,15 +107,9 @@ object AppUpdateChecker {
         val clean = rawInput.trim()
         if (clean.isEmpty()) return null
 
-        if (repoSlugRegex.matches(clean)) {
-            return "https://api.github.com/repos/$clean/releases/latest"
-        }
-
-        val ghMatch = githubUrlRegex.matchEntire(clean)
-        if (ghMatch != null) {
-            val owner = ghMatch.groupValues[1]
-            val repo = ghMatch.groupValues[2].removeSuffix(".git")
-            return "https://api.github.com/repos/$owner/$repo/releases/latest"
+        val slug = resolveGitHubSlug(clean)
+        if (slug != null) {
+            return "https://api.github.com/repos/${slug.first}/${slug.second}/releases/latest"
         }
 
         if (clean.startsWith("https://", ignoreCase = true) && !clean.contains(' ')) {
@@ -163,108 +191,148 @@ object AppUpdateChecker {
     }
 
     fun parseResponse(jsonText: String, sourceUrl: String): AppUpdateInfo? {
+        val trimmed = jsonText.trim()
+        if (trimmed.startsWith("[")) {
+            return parseGitHubReleasesArrayResponse(trimmed)
+        }
         return runCatching {
-            val fields = mutableMapOf<String, String>()
-            var versionCode: Int? = null
-            var hasTagName = false
-            var apkAssetUrl = ""
-
-            val reader = JsonReader.of(Buffer().writeUtf8(jsonText))
+            val reader = JsonReader.of(Buffer().writeUtf8(trimmed))
             reader.isLenient = false
-            reader.beginObject()
-            while (reader.hasNext()) {
-                val key = reader.nextName()
-                when (key) {
-                    "tag_name" -> {
-                        hasTagName = true
-                        fields[key] = readStringOrEmpty(reader)
-                    }
-                    "versionName", "version", "notes", "changelog", "downloadUrl", "url", "body", "html_url" -> {
-                        fields[key] = readStringOrEmpty(reader)
-                    }
-                    "versionCode" -> {
-                        versionCode = when (reader.peek()) {
-                            JsonReader.Token.NUMBER -> runCatching { reader.nextInt() }.getOrNull()?.takeIf { it > 0 }
-                            JsonReader.Token.STRING -> reader.nextString().trim().toIntOrNull()?.takeIf { it > 0 }
-                            else -> {
-                                reader.skipValue()
-                                null
-                            }
-                        }
-                    }
-                    "assets" -> {
-                        if (reader.peek() == JsonReader.Token.BEGIN_ARRAY) {
-                            reader.beginArray()
-                            while (reader.hasNext()) {
-                                if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
-                                    var assetName = ""
-                                    var assetUrl = ""
-                                    reader.beginObject()
-                                    while (reader.hasNext()) {
-                                        when (reader.nextName()) {
-                                            "name" -> assetName = readStringOrEmpty(reader)
-                                            "browser_download_url" -> assetUrl = readStringOrEmpty(reader)
-                                            else -> reader.skipValue()
-                                        }
-                                    }
-                                    reader.endObject()
-                                    if (apkAssetUrl.isEmpty() &&
-                                        assetName.endsWith(".apk", ignoreCase = true) &&
-                                        isSafeHttpsUrl(assetUrl)
-                                    ) {
-                                        apkAssetUrl = assetUrl
-                                    }
-                                } else {
-                                    reader.skipValue()
-                                }
-                            }
-                            reader.endArray()
-                        } else {
-                            reader.skipValue()
-                        }
-                    }
-                    else -> reader.skipValue()
-                }
-            }
-            reader.endObject()
-
-            val isGitHub = hasTagName || sourceUrl.contains("api.github.com/repos/", ignoreCase = true)
-
-            if (isGitHub) {
-                val versionName = normalizeVersionLabel(fields["tag_name"].orEmpty())
-                if (versionName.isBlank()) return null
-                val notes = fields["body"].orEmpty().trim().take(800)
-                val fallbackUrl = fields["html_url"].orEmpty().trim()
-                val downloadUrl = when {
-                    isSafeHttpsUrl(apkAssetUrl) -> apkAssetUrl
-                    isSafeHttpsUrl(fallbackUrl) -> fallbackUrl
-                    else -> return null
-                }
-                AppUpdateInfo(
-                    versionName = versionName,
-                    versionCode = null,
-                    notes = notes,
-                    downloadUrl = downloadUrl,
-                    isGitHubRelease = true,
-                    isDirectApk = isDirectApkUrl(downloadUrl)
-                )
-            } else {
-                val rawVersion = fields["versionName"].orEmpty().ifBlank { fields["version"].orEmpty() }
-                val versionName = normalizeVersionLabel(rawVersion)
-                if (versionName.isBlank()) return null
-                val notes = fields["notes"].orEmpty().ifBlank { fields["changelog"].orEmpty() }.trim().take(800)
-                val downloadUrl = fields["downloadUrl"].orEmpty().ifBlank { fields["url"].orEmpty() }.trim()
-                if (!isSafeHttpsUrl(downloadUrl)) return null
-                AppUpdateInfo(
-                    versionName = versionName,
-                    versionCode = versionCode,
-                    notes = notes,
-                    downloadUrl = downloadUrl,
-                    isGitHubRelease = false,
-                    isDirectApk = isDirectApkUrl(downloadUrl)
-                )
-            }
+            parseReleaseObject(reader, sourceUrl)
         }.getOrNull()
+    }
+
+    fun parseGitHubReleasesArrayResponse(jsonText: String): AppUpdateInfo? {
+        return runCatching {
+            val reader = JsonReader.of(Buffer().writeUtf8(jsonText.trim()))
+            reader.isLenient = false
+            val candidates = mutableListOf<AppUpdateInfo>()
+            reader.beginArray()
+            while (reader.hasNext()) {
+                if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                    val info = parseReleaseObject(reader, "https://api.github.com/repos/releases")
+                    if (info != null) {
+                        candidates.add(info)
+                    }
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endArray()
+            candidates.firstOrNull { it.isDirectApk } ?: candidates.firstOrNull()
+        }.getOrNull()
+    }
+
+    private fun parseReleaseObject(reader: JsonReader, sourceUrl: String): AppUpdateInfo? {
+        val fields = mutableMapOf<String, String>()
+        var versionCode: Int? = null
+        var hasTagName = false
+        var isDraft = false
+        var apkAssetUrl = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (val key = reader.nextName()) {
+                "tag_name" -> {
+                    hasTagName = true
+                    fields[key] = readStringOrEmpty(reader)
+                }
+                "draft" -> {
+                    isDraft = when (reader.peek()) {
+                        JsonReader.Token.BOOLEAN -> reader.nextBoolean()
+                        else -> {
+                            reader.skipValue()
+                            false
+                        }
+                    }
+                }
+                "versionName", "version", "notes", "changelog", "downloadUrl", "url", "body", "html_url" -> {
+                    fields[key] = readStringOrEmpty(reader)
+                }
+                "versionCode" -> {
+                    versionCode = when (reader.peek()) {
+                        JsonReader.Token.NUMBER -> runCatching { reader.nextInt() }.getOrNull()?.takeIf { it > 0 }
+                        JsonReader.Token.STRING -> reader.nextString().trim().toIntOrNull()?.takeIf { it > 0 }
+                        else -> {
+                            reader.skipValue()
+                            null
+                        }
+                    }
+                }
+                "assets" -> {
+                    if (reader.peek() == JsonReader.Token.BEGIN_ARRAY) {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
+                                var assetName = ""
+                                var assetUrl = ""
+                                reader.beginObject()
+                                while (reader.hasNext()) {
+                                    when (reader.nextName()) {
+                                        "name" -> assetName = readStringOrEmpty(reader)
+                                        "browser_download_url" -> assetUrl = readStringOrEmpty(reader)
+                                        else -> reader.skipValue()
+                                    }
+                                }
+                                reader.endObject()
+                                if (apkAssetUrl.isEmpty() &&
+                                    assetName.endsWith(".apk", ignoreCase = true) &&
+                                    isSafeHttpsUrl(assetUrl)
+                                ) {
+                                    apkAssetUrl = assetUrl
+                                }
+                            } else {
+                                reader.skipValue()
+                            }
+                        }
+                        reader.endArray()
+                    } else {
+                        reader.skipValue()
+                    }
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (isDraft) return null
+
+        val isGitHub = hasTagName || sourceUrl.contains("api.github.com/repos/", ignoreCase = true)
+
+        return if (isGitHub) {
+            val versionName = normalizeVersionLabel(fields["tag_name"].orEmpty())
+            if (versionName.isBlank()) return null
+            val notes = fields["body"].orEmpty().trim().take(800)
+            val fallbackUrl = fields["html_url"].orEmpty().trim()
+            val downloadUrl = when {
+                isSafeHttpsUrl(apkAssetUrl) -> apkAssetUrl
+                isSafeHttpsUrl(fallbackUrl) -> fallbackUrl
+                else -> return null
+            }
+            AppUpdateInfo(
+                versionName = versionName,
+                versionCode = null,
+                notes = notes,
+                downloadUrl = downloadUrl,
+                isGitHubRelease = true,
+                isDirectApk = isDirectApkUrl(downloadUrl)
+            )
+        } else {
+            val rawVersion = fields["versionName"].orEmpty().ifBlank { fields["version"].orEmpty() }
+            val versionName = normalizeVersionLabel(rawVersion)
+            if (versionName.isBlank()) return null
+            val notes = fields["notes"].orEmpty().ifBlank { fields["changelog"].orEmpty() }.trim().take(800)
+            val downloadUrl = fields["downloadUrl"].orEmpty().ifBlank { fields["url"].orEmpty() }.trim()
+            if (!isSafeHttpsUrl(downloadUrl)) return null
+            AppUpdateInfo(
+                versionName = versionName,
+                versionCode = versionCode,
+                notes = notes,
+                downloadUrl = downloadUrl,
+                isGitHubRelease = false,
+                isDirectApk = isDirectApkUrl(downloadUrl)
+            )
+        }
     }
 
     private fun readStringOrEmpty(reader: JsonReader): String {
@@ -282,43 +350,54 @@ object AppUpdateChecker {
         currentVersionName: String,
         currentVersionCode: Int
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val resolvedUrl = resolveSourceUrl(rawSource)
-            ?: return@withContext UpdateCheckResult.Error(
-                "Configure uma URL HTTPS JSON ou repositório GitHub (usuario/repositorio)."
-            )
+        val candidateUrls = resolveSourceUrls(rawSource)
+        if (candidateUrls.isEmpty()) {
+            return@withContext UpdateCheckResult.Error("Canal oficial de atualização indisponível.")
+        }
 
-        runCatching {
-            val request = Request.Builder()
-                .url(resolvedUrl)
-                .header("Accept", "application/vnd.github+json, application/json")
-                .header("User-Agent", "RunsAndroid/$currentVersionName")
-                .get()
-                .build()
+        var lastHttpCode: Int? = null
+        var sawNetworkError = false
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val msg = when (response.code) {
-                        404 -> "Versão ou repositório não encontrado (404)."
-                        403 -> "Acesso limitado pela origem (403). Tente mais tarde."
-                        else -> "Erro ao consultar atualização (HTTP ${response.code})."
+        for (candidateUrl in candidateUrls) {
+            val attempt = runCatching {
+                val request = Request.Builder()
+                    .url(candidateUrl)
+                    .header("Accept", "application/vnd.github+json, application/json")
+                    .header("User-Agent", "RunsAndroid/$currentVersionName")
+                    .get()
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        lastHttpCode = response.code
+                        null
+                    } else {
+                        val body = response.body?.string().orEmpty()
+                        parseResponse(body, candidateUrl)
                     }
-                    return@withContext UpdateCheckResult.Error(msg)
-                }
-                val body = response.body?.string().orEmpty()
-                val parsed = parseResponse(body, resolvedUrl)
-                    ?: return@withContext UpdateCheckResult.Error(
-                        "Resposta inválida. Verifique o formato JSON ou o link HTTPS de download."
-                    )
-
-                if (isNewerVersion(parsed, currentVersionName, currentVersionCode)) {
-                    UpdateCheckResult.UpdateAvailable(parsed)
-                } else {
-                    UpdateCheckResult.UpToDate(currentVersionName, parsed.versionName)
                 }
             }
-        }.getOrElse {
-            UpdateCheckResult.Error("Sem conexão ou falha ao consultar a origem de atualização.")
+
+            if (attempt.isFailure) {
+                sawNetworkError = true
+                continue
+            }
+
+            val parsed = attempt.getOrNull() ?: continue
+            return@withContext if (isNewerVersion(parsed, currentVersionName, currentVersionCode)) {
+                UpdateCheckResult.UpdateAvailable(parsed)
+            } else {
+                UpdateCheckResult.UpToDate(currentVersionName, parsed.versionName)
+            }
         }
+
+        val errMsg = when {
+            lastHttpCode == 403 -> "Limite temporário de consultas atingido (403). Tente novamente em instantes."
+            lastHttpCode == 404 && !sawNetworkError -> "Nenhuma nova versão publicada no canal oficial."
+            lastHttpCode != null -> "Não foi possível consultar atualizações (HTTP $lastHttpCode)."
+            else -> "Sem conexão para verificar atualizações no momento."
+        }
+        UpdateCheckResult.Error(errMsg)
     }
 
     suspend fun downloadApk(

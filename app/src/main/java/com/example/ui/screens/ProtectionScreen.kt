@@ -43,6 +43,7 @@ fun ProtectionScreen(
     onStartFocus: (Int) -> Unit,
     onCancelFocus: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    onOpenBrowserShieldSettings: () -> Unit = {},
     onOpenPersistenceSettings: () -> Unit = {}
 ) {
     val haptics = rememberRunsHaptics()
@@ -184,6 +185,75 @@ fun ProtectionScreen(
                             modifier = Modifier.padding(12.dp)
                         )
                     }
+                }
+            }
+        }
+
+        // Card Escudo de Navegador (Keywords, Buscas, Links & Abas abertas)
+        item {
+            val shieldOn = state.permissions.isBrowserShieldEnabled
+            RunsCard(
+                modifier = Modifier.runsStaggeredEntrance(1),
+                borderColor = if (shieldOn) RunsTheme.colors.success.copy(alpha = 0.45f) else RunsTheme.colors.warning.copy(alpha = 0.40f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (shieldOn) RunsTheme.colors.successContainer else RunsTheme.colors.warningContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = RunsSymbols.ShieldHexBold,
+                                    contentDescription = null,
+                                    tint = if (shieldOn) RunsTheme.colors.success else RunsTheme.colors.warning,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Escudo de Navegador & Buscas",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = if (shieldOn) {
+                                    "Bloqueia na hora buscas por palavras-chave, links e abas abertas."
+                                } else {
+                                    "Ative a acessibilidade do Runs para barrar buscas e abas já abertas na hora."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    StatusPill(
+                        label = if (shieldOn) "Ativo" else "Pendente",
+                        dotColor = if (shieldOn) RunsTheme.colors.success else RunsTheme.colors.warning
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        haptics.confirm()
+                        onOpenBrowserShieldSettings()
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("protection_browser_shield_button")
+                ) {
+                    Text(if (shieldOn) "Gerenciar Escudo de Navegador" else "Ativar Escudo Imediato")
                 }
             }
         }
@@ -383,7 +453,7 @@ fun ProtectionScreen(
                         OutlinedTextField(
                             value = domainInput,
                             onValueChange = { domainInput = it },
-                            placeholder = { Text("exemplo.com") },
+                            placeholder = { Text("exemplo.com ou link completo") },
                             shape = RoundedCornerShape(16.dp),
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("domain_input")

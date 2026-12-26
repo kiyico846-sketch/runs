@@ -123,6 +123,32 @@ data class McpCoachCommandDoc(
     val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class HabitCheckinDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val habitTitle: String = "",
+    val epochDay: Long = 0L,
+    val streakAtCheckin: Int = 1,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FocusSessionDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val label: String = "",
+    val durationMinutes: Int = 25,
+    val completedAtEpochMs: Long = 0L,
+    val dayEpoch: Long = 0L,
+    val source: String = "app",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
 sealed interface CloudStreamState<out T> {
     data object Loading : CloudStreamState<Nothing>
     data class Success<T>(val data: T) : CloudStreamState<T>
@@ -178,6 +204,33 @@ class RunsCloudRepository(
 
     fun observeSchedules(): Flow<CloudStreamState<List<ScheduleDoc>>> =
         observeUserSubcollection("schedules", ScheduleDoc::class.java)
+
+    fun observeFocusSessions(): Flow<CloudStreamState<List<FocusSessionDoc>>> {
+        val uid = auth.currentUser?.uid ?: return flowOf(CloudStreamState.Success(emptyList()))
+        val path = "users/$uid/focus_sessions"
+        return userDocRef(uid).collection("focus_sessions")
+            .orderBy("completedAtEpochMs", Query.Direction.DESCENDING)
+            .limit(120)
+            .snapshots(MetadataChanges.EXCLUDE)
+            .map<_, CloudStreamState<List<FocusSessionDoc>>> { snap ->
+                val items = snap.documents.mapNotNull { doc ->
+                    doc.toObject(FocusSessionDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                CloudStreamState.Success(items)
+            }
+            .catch { error ->
+                val firestoreErr = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (error is CancellationException && firestoreErr == null) throw error
+                val msg = FirestoreErrorHandler.handleFirestoreError(
+                    firestoreErr ?: Exception(error),
+                    OperationType.LIST,
+                    path
+                )
+                emit(CloudStreamState.Error(msg))
+            }
+    }
 
     fun observeMcpMessages(): Flow<CloudStreamState<List<McpBridgeMessageDoc>>> {
         val uid = auth.currentUser?.uid ?: return flowOf(CloudStreamState.Success(emptyList()))
@@ -477,6 +530,108 @@ class RunsCloudRepository(
         }
     }
 
+    suspend fun recordHabitCheckin(
+        habitTitle: String,
+        epochDay: Long,
+        streakAtCheckin: Int
+    ): Result<Unit> {
+        val cleanTitle = habitTitle.trim().take(120)
+        if (cleanTitle.isEmpty() || epochDay < 0L) return Result.success(Unit)
+        val docId = stableDocId("hc_${epochDay}", cleanTitle)
+        var path = "habit_checkins/$docId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/habit_checkins/$docId"
+            val docRef = userDocRef(uid).collection("habit_checkins").document(docId)
+            val safeStreak = streakAtCheckin.coerceIn(1, 100000)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "habitTitle" to cleanTitle,
+                        "epochDay" to epochDay,
+                        "streakAtCheckin" to safeStreak,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "habitTitle" to cleanTitle,
+                        "epochDay" to epochDay,
+                        "streakAtCheckin" to safeStreak,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHabitCheckin(habitTitle: String, epochDay: Long): Result<Unit> {
+        val cleanTitle = habitTitle.trim().take(120)
+        if (cleanTitle.isEmpty() || epochDay < 0L) return Result.success(Unit)
+        val docId = stableDocId("hc_${epochDay}", cleanTitle)
+        var path = "habit_checkins/$docId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/habit_checkins/$docId"
+            userDocRef(uid).collection("habit_checkins").document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordFocusSession(
+        label: String,
+        durationMinutes: Int,
+        completedAtEpochMs: Long,
+        dayEpoch: Long,
+        source: String = "app"
+    ): Result<Unit> {
+        val cleanLabel = label.trim().ifBlank { "Foco profundo" }.take(100)
+        val safeDur = durationMinutes.coerceIn(1, 360)
+        val safeSource = if (source == "coach") "coach" else "app"
+        val docId = stableDocId("fs", "${completedAtEpochMs}_${safeDur}_$cleanLabel")
+        var path = "focus_sessions/$docId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/focus_sessions/$docId"
+            val docRef = userDocRef(uid).collection("focus_sessions").document(docId)
+            if (!docRef.get().await().exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "label" to cleanLabel,
+                        "durationMinutes" to safeDur,
+                        "completedAtEpochMs" to completedAtEpochMs.coerceAtLeast(1L),
+                        "dayEpoch" to dayEpoch.coerceAtLeast(0L),
+                        "source" to safeSource,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     /**
      * Lista de restrições é estritamente append-only (sem operação delete, proibida em firestore.rules).
      */
@@ -686,6 +841,11 @@ class RunsCloudRepository(
             val habitsSnap = root.collection("habits").get().await()
             val restrictionsSnap = root.collection("restrictions").get().await()
             val schedulesSnap = root.collection("schedules").get().await()
+            val focusSnap = root.collection("focus_sessions")
+                .orderBy("completedAtEpochMs", Query.Direction.DESCENDING)
+                .limit(120)
+                .get()
+                .await()
 
             val bundle = CloudSyncBundle(
                 profile = if (profileSnap.exists()) {
@@ -702,6 +862,9 @@ class RunsCloudRepository(
                 },
                 schedules = schedulesSnap.documents.mapNotNull {
                     it.toObject(ScheduleDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                },
+                focusSessions = focusSnap.documents.mapNotNull {
+                    it.toObject(FocusSessionDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
             )
             Result.success(bundle)
@@ -733,5 +896,6 @@ data class CloudSyncBundle(
     val goals: List<GoalDoc>,
     val habits: List<HabitDoc>,
     val restrictions: List<RestrictionDoc>,
-    val schedules: List<ScheduleDoc>
+    val schedules: List<ScheduleDoc>,
+    val focusSessions: List<FocusSessionDoc> = emptyList()
 )

@@ -183,6 +183,9 @@ class RunsCoachBackgroundService : Service() {
         }
     }
 
+    private var lastUsageRefreshMs = 0L
+    private var cachedTodayUsage: Map<String, Int> = emptyMap()
+
     private fun startBedtimeMonitorLoop(app: RunsApplication) {
         sleepMonitorJob?.cancel()
         sleepMonitorJob = scope.launch {
@@ -192,11 +195,45 @@ class RunsCoachBackgroundService : Service() {
                     val activeSleep = RunsRepository.findActiveSleepSchedule(schedules)
                     if (activeSleep != null) {
                         enforceSleepWindow(app, activeSleep)
+                    } else {
+                        enforceDaytimeAppLimits(app)
                     }
                 }
                 delay(2_500L)
             }
         }
+    }
+
+    private suspend fun enforceDaytimeAppLimits(app: RunsApplication) {
+        val limits = app.repository.getAppLimitsSnapshot()
+            .filter { it.isEnabled && it.blockWhenExceeded }
+        if (limits.isEmpty()) return
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) return
+
+        val fgPackage = UsageStatsHelper.getForegroundPackageName(this@RunsCoachBackgroundService) ?: return
+        val matched = limits.firstOrNull { it.packageName == fgPackage } ?: return
+
+        val now = System.currentTimeMillis()
+        if (now - lastUsageRefreshMs > 12_000L) {
+            lastUsageRefreshMs = now
+            cachedTodayUsage = UsageStatsHelper.getTodayUsageByPackage(this@RunsCoachBackgroundService)
+        }
+        val usedMin = cachedTodayUsage[fgPackage] ?: matched.usedTodayMinutes
+        if (usedMin < matched.dailyLimitMinutes) return
+
+        if (now - lastShieldLaunchMs < 2_500L) return
+        lastShieldLaunchMs = now
+
+        val reason = "Limite diário de ${matched.dailyLimitMinutes} min atingido em ${matched.appLabel} ($usedMin min hoje)."
+        app.repository.logEvent("APP_BLOCKED", matched.appLabel, reason)
+        app.repository.recordMascotEvent("APP_BLOCKED", "ALERTA", reason)
+        ContentShieldActivity.launch(
+            context = this@RunsCoachBackgroundService,
+            blockedTarget = matched.appLabel,
+            reason = reason
+        )
     }
 
     private suspend fun enforceSleepWindow(app: RunsApplication, schedule: ScreenScheduleEntity) {

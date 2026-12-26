@@ -194,3 +194,67 @@ test("24/7 MCP messages and coach commands enforce schema and disallow deletion"
   );
   await assertFails(cmdRef.delete());
 });
+
+test("Focus sessions are owner-scoped and immutable while habit check-ins enforce owner isolation", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+
+  const fsRef = alice.collection("users").doc(ALICE_UID).collection("focus_sessions").doc("fs_1");
+  await assertSucceeds(
+    fsRef.set({
+      userId: ALICE_UID,
+      label: "Foco profundo",
+      durationMinutes: 25,
+      completedAtEpochMs: Date.now() - 2000,
+      dayEpoch: 20450,
+      source: "app",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Immutable focus history cannot be modified or deleted, and Bob cannot read
+  await assertFails(fsRef.update({ durationMinutes: 90, updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(fsRef.delete());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("focus_sessions").get());
+
+  // Invalid focus duration rejected
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("focus_sessions").doc("fs_bad").set({
+      userId: ALICE_UID,
+      label: "Inválido",
+      durationMinutes: 999,
+      completedAtEpochMs: Date.now() - 1000,
+      dayEpoch: 20450,
+      source: "app",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Habit check-in scoped to Alice
+  const hcRef = alice.collection("users").doc(ALICE_UID).collection("habit_checkins").doc("hc_1");
+  await assertSucceeds(
+    hcRef.set({
+      userId: ALICE_UID,
+      habitTitle: "Meditar",
+      epochDay: 20450,
+      streakAtCheckin: 4,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("habit_checkins").get());
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("habit_checkins").doc("hc_1").set({
+      userId: ALICE_UID,
+      habitTitle: "Invasao",
+      epochDay: 20450,
+      streakAtCheckin: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+

@@ -75,6 +75,29 @@ service cloud.firestore {
       data.lastCompletedEpochDay is int && data.lastCompletedEpochDay >= -1;
     }
 
+    function isValidHabitCheckin(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'habitTitle', 'epochDay', 'streakAtCheckin', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.habitTitle, 1, 120) &&
+      data.epochDay is int && data.epochDay >= 0 &&
+      data.streakAtCheckin is int && data.streakAtCheckin >= 1 && data.streakAtCheckin <= 100000;
+    }
+
+    function isValidFocusSession(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'label', 'durationMinutes', 'completedAtEpochMs',
+        'dayEpoch', 'source', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.label, 1, 100) &&
+      data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
+      data.completedAtEpochMs is int && data.completedAtEpochMs > 0 &&
+      data.dayEpoch is int && data.dayEpoch >= 0 &&
+      (data.source == 'app' || data.source == 'coach');
+    }
+
     function isValidRestriction(data, userId) {
       return data.keys().hasOnly([
         'userId', 'kind', 'target', 'category', 'source',
@@ -146,6 +169,19 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidHabit(incoming(), userId) && validCreateTimestamps(incoming());
         allow update: if isOwner(userId) && isValidHabit(incoming(), userId) && validUpdateTimestamps(incoming());
         allow delete: if isOwner(userId);
+      }
+
+      match /habit_checkins/{checkinId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidHabitCheckin(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) && isValidHabitCheckin(incoming(), userId) && validUpdateTimestamps(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /focus_sessions/{sessionId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidFocusSession(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update, delete: if false;
       }
 
       match /restrictions/{restrictionId} {

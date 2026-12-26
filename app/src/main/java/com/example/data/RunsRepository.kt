@@ -1,10 +1,21 @@
 package com.example.data
 
+import com.example.data.cloud.CloudStreamState
 import com.example.data.cloud.CloudSyncBundle
+import com.example.data.cloud.FocusSessionDoc
+import com.example.data.cloud.GoalDoc
+import com.example.data.cloud.HabitDoc
+import com.example.data.cloud.RestrictionDoc
 import com.example.data.cloud.RunsCloudRepository
+import com.example.data.cloud.ScheduleDoc
+import com.example.data.cloud.UserProfileDoc
 import com.example.data.local.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Calendar
 
@@ -16,6 +27,7 @@ class RunsRepository(
     private val protectionDao = db.protectionDao()
     private val disciplineDao = db.disciplineDao()
     private val mascotCoachDao = db.mascotAndCoachDao()
+    private val realtimeSyncJobs = mutableListOf<Job>()
 
     // Fluxos de Proteção
     val domains: Flow<List<BlockedDomainEntity>> = protectionDao.observeDomains()
@@ -65,16 +77,36 @@ class RunsRepository(
         return protectionDao.getActiveDomainStrings() to protectionDao.getActiveKeywordStrings()
     }
 
+    /**
+     * Aceita domínios (exemplo.com) ou links completos (https://youtube.com/shorts).
+     * Quando há caminho específico além de '/', registra o padrão de link nas regras de
+     * palavra-chave/URL para o Escudo de Navegador sem quebrar o restante do site raiz.
+     */
     suspend fun addDomain(rawDomain: String, category: String = "personalizado"): Boolean {
-        val clean = normalizeDomain(rawDomain)
-        if (!isValidDomain(clean)) return false
+        val cleanHost = normalizeDomain(rawDomain)
+        if (!isValidDomain(cleanHost)) return false
+
+        val specificLink = extractSpecificUrlPattern(rawDomain, cleanHost)
+        if (specificLink != null) {
+            protectionDao.insertKeyword(BlockedKeywordEntity(keyword = specificLink, isEnabled = true))
+            logEvent("RULE_UPDATED", specificLink, "Link específico bloqueado ($category)")
+            cloud?.upsertRestriction(
+                kind = "keyword",
+                target = specificLink,
+                category = "link",
+                source = "usuario",
+                enabled = true
+            )
+            return true
+        }
+
         protectionDao.insertDomain(
-            BlockedDomainEntity(domain = clean, category = category, source = "usuario", isEnabled = true)
+            BlockedDomainEntity(domain = cleanHost, category = category, source = "usuario", isEnabled = true)
         )
-        logEvent("RULE_UPDATED", clean, "Domínio adicionado permanentemente ($category)")
+        logEvent("RULE_UPDATED", cleanHost, "Domínio adicionado permanentemente ($category)")
         cloud?.upsertRestriction(
             kind = "domain",
-            target = clean,
+            target = cleanHost,
             category = category,
             source = "usuario",
             enabled = true
@@ -103,7 +135,11 @@ class RunsRepository(
     }
 
     suspend fun addKeyword(rawKeyword: String): Boolean {
-        val clean = rawKeyword.trim().lowercase()
+        val clean = rawKeyword.trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .lowercase()
+            .trimEnd('/')
         if (clean.length < 3) return false
         protectionDao.insertKeyword(BlockedKeywordEntity(keyword = clean, isEnabled = true))
         logEvent("RULE_UPDATED", clean, "Palavra-chave adicionada permanentemente")
@@ -137,10 +173,22 @@ class RunsRepository(
         return false
     }
 
+    suspend fun recordRuleBlocked(
+        kind: String,
+        ruleKey: String,
+        targetLabel: String,
+        detail: String = "Bloqueado pelo Escudo Runs"
+    ) {
+        when (kind) {
+            "domain" -> protectionDao.incrementDomainHit(ruleKey)
+            "keyword" -> protectionDao.incrementKeywordHit(ruleKey)
+        }
+        logEvent("DOMAIN_BLOCKED", targetLabel, detail)
+        recordMascotEvent("APP_BLOCKED", "SUSPEITO", "Bloqueei $targetLabel para proteger seu foco.")
+    }
+
     suspend fun recordDomainBlocked(domain: String, detail: String = "Bloqueado pela VPN DNS local") {
-        protectionDao.incrementDomainHit(domain)
-        logEvent("DOMAIN_BLOCKED", domain, detail)
-        recordMascotEvent("APP_BLOCKED", "SUSPEITO", "Bloqueei $domain para proteger seu foco.")
+        recordRuleBlocked("domain", domain, domain, detail)
     }
 
     // Limites de Apps (também protegidos contra exclusão)
@@ -253,7 +301,7 @@ class RunsRepository(
         )
     }
 
-    // Eventos
+    // Eventos & Sessões de Foco sincronizadas em tempo real
     suspend fun logEvent(type: String, target: String, detail: String, durationMinutes: Int = 0) {
         protectionDao.insertEvent(
             UsageEventEntity(
@@ -263,6 +311,34 @@ class RunsRepository(
                 durationMinutes = durationMinutes,
                 timestamp = System.currentTimeMillis()
             )
+        )
+    }
+
+    suspend fun recordFocusCompleted(
+        label: String,
+        durationMinutes: Int,
+        source: String = "app"
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val cleanLabel = label.trim().ifBlank { "Foco profundo" }
+        val safeDur = durationMinutes.coerceIn(1, 360)
+        protectionDao.insertEvent(
+            UsageEventEntity(
+                eventType = "FOCUS_COMPLETED",
+                target = cleanLabel,
+                detail = "Sessão concluída ($safeDur min)",
+                durationMinutes = safeDur,
+                timestamp = nowMs
+            )
+        )
+        unlockAchievement("FIRST_FOCUS")
+        recordMascotEvent("FOCUS_COMPLETED", "CELEBRANDO", "Parabéns! Você completou $safeDur min de foco!")
+        cloud?.recordFocusSession(
+            label = cleanLabel,
+            durationMinutes = safeDur,
+            completedAtEpochMs = nowMs,
+            dayEpoch = currentEpochDay(),
+            source = source
         )
     }
 
@@ -323,6 +399,7 @@ class RunsRepository(
             )
             disciplineDao.updateHabit(updated)
             cloud?.upsertHabit(habit.title, "diario", newStreak, habit.bestStreak, -1L)
+            cloud?.deleteHabitCheckin(habit.title, todayEpochDay)
             return updated
         }
         val wasYesterday = habit.lastCompletedEpochDay == todayEpochDay - 1
@@ -336,6 +413,7 @@ class RunsRepository(
         )
         disciplineDao.updateHabit(updated)
         cloud?.upsertHabit(habit.title, "diario", newStreak, newBest, todayEpochDay)
+        cloud?.recordHabitCheckin(habit.title, todayEpochDay, newStreak)
         logEvent("HABIT_COMPLETED", habit.title, "Sequência atual: $newStreak dia(s)")
         if (newStreak >= 3) unlockAchievement("STREAK_3")
         if (newStreak >= 7) unlockAchievement("STREAK_7")
@@ -425,7 +503,7 @@ class RunsRepository(
 
     suspend fun clearAuditLogs() = mascotCoachDao.clearAuditLogs()
 
-    // Sincronização bidirecional Room <-> Firestore após login
+    // Sincronização inicial + escuta em tempo real Room <-> Firestore
     suspend fun syncWithCloudOnLogin(uid: String, fallbackDisplayName: String?) {
         val remote = cloud ?: return
         ensureSeeded()
@@ -436,18 +514,7 @@ class RunsRepository(
         if (bundle != null) {
             val remoteProfile = bundle.profile
             if (remoteProfile != null) {
-                if (remoteProfile.displayName.isNotBlank()) prefs.setUserName(remoteProfile.displayName)
-                if (remoteProfile.mascotName.isNotBlank()) {
-                    prefs.setMascotName(remoteProfile.mascotName)
-                    updateMascotName(remoteProfile.mascotName)
-                }
-                prefs.setDailyFocusGoalMinutes(remoteProfile.dailyFocusGoalMinutes)
-                if (remoteProfile.mcpBridgeId.isNotBlank()) {
-                    prefs.ensureMcpBridgeCredentials(remoteProfile.mcpBridgeId)
-                }
-                if (remoteProfile.sleepModeEnabled) {
-                    upsertBedtimeSchedule(remoteProfile.sleepStartHour, 0, remoteProfile.sleepEndHour, 0, true)
-                }
+                mergeProfileFromCloud(remoteProfile)
             } else {
                 val localName = prefs.userName.first().ifBlank { fallbackDisplayName.orEmpty() }
                 if (localName.isNotBlank()) prefs.setUserName(localName)
@@ -467,84 +534,274 @@ class RunsRepository(
                 )
             }
 
-            // Mescla restrições da nuvem -> Room (append-only)
-            val localDomains = protectionDao.observeDomains().first().associateBy { it.domain.lowercase() }
-            bundle.restrictions.filter { it.kind == "domain" }.forEach { res ->
-                if (!localDomains.containsKey(res.target.lowercase())) {
-                    protectionDao.insertDomain(
-                        BlockedDomainEntity(
-                            domain = res.target.lowercase(),
-                            category = res.category,
-                            source = res.source,
-                            isEnabled = res.enabled
-                        )
-                    )
-                }
-            }
-            val localKeywords = protectionDao.observeKeywords().first().associateBy { it.keyword.lowercase() }
-            bundle.restrictions.filter { it.kind == "keyword" }.forEach { res ->
-                if (!localKeywords.containsKey(res.target.lowercase())) {
-                    protectionDao.insertKeyword(
-                        BlockedKeywordEntity(keyword = res.target.lowercase(), isEnabled = res.enabled)
-                    )
-                }
-            }
-            val localLimits = protectionDao.observeAppLimits().first().associateBy { it.packageName }
-            bundle.restrictions.filter { it.kind == "app_limit" }.forEach { res ->
-                if (!localLimits.containsKey(res.target) && res.dailyLimitMinutes > 0) {
-                    protectionDao.upsertAppLimit(
-                        AppLimitEntity(
-                            packageName = res.target,
-                            appLabel = res.category,
-                            dailyLimitMinutes = res.dailyLimitMinutes,
-                            isEnabled = res.enabled
-                        )
-                    )
-                }
-            }
+            mergeRestrictionsFromCloud(bundle.restrictions)
+            mergeGoalsFromCloud(bundle.goals)
+            mergeHabitsFromCloud(bundle.habits)
+            mergeSchedulesFromCloud(bundle.schedules)
+            mergeFocusSessionsFromCloud(bundle.focusSessions)
 
-            // Mescla metas da nuvem -> Room
-            val localGoals = disciplineDao.getGoalsSnapshot().associateBy { "${it.frequency}_${it.title.lowercase()}" }
-            bundle.goals.forEach { g ->
-                if (!localGoals.containsKey("${g.frequency}_${g.title.lowercase()}")) {
-                    disciplineDao.insertGoal(
-                        GoalEntity(
-                            title = g.title,
-                            description = g.description,
-                            frequency = g.frequency,
-                            isCompleted = g.completed
-                        )
-                    )
-                }
-            }
-
-            // Mescla hábitos da nuvem -> Room
-            val localHabits = disciplineDao.getHabitsSnapshot().associateBy { it.title.lowercase() }
-            bundle.habits.forEach { h ->
-                if (!localHabits.containsKey(h.title.lowercase())) {
-                    disciplineDao.insertHabit(
-                        HabitEntity(
-                            title = h.title,
-                            currentStreak = h.currentStreak,
-                            bestStreak = h.bestStreak,
-                            lastCompletedEpochDay = if (h.lastCompletedEpochDay >= 0L) h.lastCompletedEpochDay else null
-                        )
-                    )
-                }
-            }
-
-            // Envia itens locais do usuário ainda ausentes na nuvem
-            localDomains.values.filter { it.source == "usuario" }.forEach { d ->
+            // Sobe itens locais ainda ausentes na nuvem
+            val localDomains = protectionDao.observeDomains().first()
+            localDomains.filter { it.source == "usuario" }.forEach { d ->
                 remote.upsertRestriction("domain", d.domain, d.category, d.source, d.isEnabled)
             }
-            localKeywords.values.forEach { k ->
+            protectionDao.observeKeywords().first().forEach { k ->
                 remote.upsertRestriction("keyword", k.keyword, "palavra", "usuario", k.isEnabled)
             }
-            localGoals.values.forEach { g ->
+            disciplineDao.getGoalsSnapshot().forEach { g ->
                 remote.upsertGoal(g.title, g.description, g.frequency, g.isCompleted)
             }
-            localHabits.values.forEach { h ->
+            disciplineDao.getHabitsSnapshot().forEach { h ->
                 remote.upsertHabit(h.title, "diario", h.currentStreak, h.bestStreak, h.lastCompletedEpochDay)
+            }
+            protectionDao.observeSchedules().first().forEach { s ->
+                remote.upsertSchedule(s.title, s.startHour, s.startMinute, s.endHour, s.endMinute, s.mode, s.isEnabled)
+            }
+            val fourteenDaysAgo = System.currentTimeMillis() - 14L * 86_400_000L
+            protectionDao.getEventsSince(fourteenDaysAgo)
+                .filter { it.eventType == "FOCUS_COMPLETED" && it.durationMinutes > 0 }
+                .forEach { ev ->
+                    val evDay = (ev.timestamp / 86_400_000L).coerceAtLeast(0L)
+                    remote.recordFocusSession(
+                        label = ev.target,
+                        durationMinutes = ev.durationMinutes,
+                        completedAtEpochMs = ev.timestamp,
+                        dayEpoch = evDay,
+                        source = "app"
+                    )
+                }
+        }
+    }
+
+    fun startRealtimeCloudSync(scope: CoroutineScope) {
+        val remote = cloud ?: return
+        stopRealtimeCloudSync()
+
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeProfile().collect { stream ->
+                if (stream is CloudStreamState.Success && stream.data != null) {
+                    mergeProfileFromCloud(stream.data)
+                }
+            }
+        }
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeGoals().collect { stream ->
+                if (stream is CloudStreamState.Success) {
+                    mergeGoalsFromCloud(stream.data)
+                }
+            }
+        }
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeHabits().collect { stream ->
+                if (stream is CloudStreamState.Success) {
+                    mergeHabitsFromCloud(stream.data)
+                }
+            }
+        }
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeRestrictions().collect { stream ->
+                if (stream is CloudStreamState.Success) {
+                    mergeRestrictionsFromCloud(stream.data)
+                }
+            }
+        }
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeSchedules().collect { stream ->
+                if (stream is CloudStreamState.Success) {
+                    mergeSchedulesFromCloud(stream.data)
+                }
+            }
+        }
+        realtimeSyncJobs += scope.launch(Dispatchers.IO) {
+            remote.observeFocusSessions().collect { stream ->
+                if (stream is CloudStreamState.Success) {
+                    mergeFocusSessionsFromCloud(stream.data)
+                }
+            }
+        }
+    }
+
+    fun stopRealtimeCloudSync() {
+        realtimeSyncJobs.forEach { it.cancel() }
+        realtimeSyncJobs.clear()
+    }
+
+    private suspend fun mergeProfileFromCloud(remoteProfile: UserProfileDoc) {
+        if (remoteProfile.displayName.isNotBlank()) prefs.setUserName(remoteProfile.displayName)
+        if (remoteProfile.mascotName.isNotBlank()) {
+            prefs.setMascotName(remoteProfile.mascotName)
+            updateMascotName(remoteProfile.mascotName)
+        }
+        prefs.setDailyFocusGoalMinutes(remoteProfile.dailyFocusGoalMinutes)
+        if (remoteProfile.mcpBridgeId.isNotBlank()) {
+            prefs.ensureMcpBridgeCredentials(remoteProfile.mcpBridgeId)
+        }
+    }
+
+    private suspend fun mergeRestrictionsFromCloud(remoteRestrictions: List<RestrictionDoc>) {
+        val localDomains = protectionDao.observeDomains().first().associateBy { it.domain.lowercase() }
+        remoteRestrictions.filter { it.kind == "domain" }.forEach { res ->
+            val key = res.target.lowercase()
+            val existing = localDomains[key]
+            if (existing == null) {
+                protectionDao.insertDomain(
+                    BlockedDomainEntity(
+                        domain = key,
+                        category = res.category,
+                        source = res.source,
+                        isEnabled = res.enabled
+                    )
+                )
+            } else if (existing.isEnabled != res.enabled) {
+                protectionDao.updateDomain(existing.copy(isEnabled = res.enabled, updatedAt = System.currentTimeMillis()))
+            }
+        }
+        val localKeywords = protectionDao.observeKeywords().first().associateBy { it.keyword.lowercase() }
+        remoteRestrictions.filter { it.kind == "keyword" }.forEach { res ->
+            val key = res.target.lowercase()
+            val existing = localKeywords[key]
+            if (existing == null) {
+                protectionDao.insertKeyword(
+                    BlockedKeywordEntity(keyword = key, isEnabled = res.enabled)
+                )
+            } else if (existing.isEnabled != res.enabled) {
+                protectionDao.updateKeyword(existing.copy(isEnabled = res.enabled, updatedAt = System.currentTimeMillis()))
+            }
+        }
+        val localLimits = protectionDao.observeAppLimits().first().associateBy { it.packageName }
+        remoteRestrictions.filter { it.kind == "app_limit" }.forEach { res ->
+            if (!localLimits.containsKey(res.target) && res.dailyLimitMinutes > 0) {
+                protectionDao.upsertAppLimit(
+                    AppLimitEntity(
+                        packageName = res.target,
+                        appLabel = res.category,
+                        dailyLimitMinutes = res.dailyLimitMinutes,
+                        isEnabled = res.enabled
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun mergeGoalsFromCloud(remoteGoals: List<GoalDoc>) {
+        val localGoals = disciplineDao.getGoalsSnapshot().associateBy { "${it.frequency}_${it.title.lowercase()}" }
+        remoteGoals.forEach { g ->
+            val key = "${g.frequency}_${g.title.lowercase()}"
+            val existing = localGoals[key]
+            if (existing == null) {
+                disciplineDao.insertGoal(
+                    GoalEntity(
+                        title = g.title,
+                        description = g.description,
+                        frequency = g.frequency,
+                        isCompleted = g.completed,
+                        completedAt = if (g.completed) System.currentTimeMillis() else null
+                    )
+                )
+            } else if (existing.isCompleted != g.completed || existing.description != g.description) {
+                disciplineDao.updateGoal(
+                    existing.copy(
+                        description = g.description,
+                        isCompleted = g.completed,
+                        completedAt = if (g.completed) (existing.completedAt ?: System.currentTimeMillis()) else null,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun mergeHabitsFromCloud(remoteHabits: List<HabitDoc>) {
+        val localHabits = disciplineDao.getHabitsSnapshot().associateBy { it.title.lowercase() }
+        remoteHabits.forEach { h ->
+            val remoteEpoch = if (h.lastCompletedEpochDay >= 0L) h.lastCompletedEpochDay else null
+            val existing = localHabits[h.title.lowercase()]
+            if (existing == null) {
+                disciplineDao.insertHabit(
+                    HabitEntity(
+                        title = h.title,
+                        currentStreak = h.currentStreak,
+                        bestStreak = h.bestStreak,
+                        lastCompletedEpochDay = remoteEpoch
+                    )
+                )
+            } else {
+                val mergedBest = maxOf(existing.bestStreak, h.bestStreak)
+                val mergedEpoch = maxOf(existing.lastCompletedEpochDay ?: -1L, h.lastCompletedEpochDay)
+                    .takeIf { it >= 0L }
+                val mergedStreak = if ((h.lastCompletedEpochDay) > (existing.lastCompletedEpochDay ?: -1L)) {
+                    h.currentStreak
+                } else {
+                    maxOf(existing.currentStreak, h.currentStreak)
+                }
+                if (mergedBest != existing.bestStreak ||
+                    mergedEpoch != existing.lastCompletedEpochDay ||
+                    mergedStreak != existing.currentStreak
+                ) {
+                    disciplineDao.updateHabit(
+                        existing.copy(
+                            currentStreak = mergedStreak,
+                            bestStreak = mergedBest,
+                            lastCompletedEpochDay = mergedEpoch,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun mergeSchedulesFromCloud(remoteSchedules: List<ScheduleDoc>) {
+        remoteSchedules.forEach { s ->
+            val existing = protectionDao.findScheduleByModeAndTitle(s.mode, s.title)
+            if (existing == null) {
+                protectionDao.insertSchedule(
+                    ScreenScheduleEntity(
+                        title = s.title,
+                        startHour = s.startHour,
+                        startMinute = s.startMinute,
+                        endHour = s.endHour,
+                        endMinute = s.endMinute,
+                        mode = s.mode,
+                        isEnabled = s.enabled
+                    )
+                )
+            } else if (existing.startHour != s.startHour ||
+                existing.startMinute != s.startMinute ||
+                existing.endHour != s.endHour ||
+                existing.endMinute != s.endMinute ||
+                existing.isEnabled != s.enabled
+            ) {
+                protectionDao.updateSchedule(
+                    existing.copy(
+                        startHour = s.startHour,
+                        startMinute = s.startMinute,
+                        endHour = s.endHour,
+                        endMinute = s.endMinute,
+                        isEnabled = s.enabled,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun mergeFocusSessionsFromCloud(remoteSessions: List<FocusSessionDoc>) {
+        remoteSessions.forEach { session ->
+            val ts = session.completedAtEpochMs
+            if (ts > 0L && session.durationMinutes > 0) {
+                val similarCount = protectionDao.countSimilarEvent("FOCUS_COMPLETED", ts, session.durationMinutes)
+                if (similarCount == 0) {
+                    protectionDao.insertEvent(
+                        UsageEventEntity(
+                            eventType = "FOCUS_COMPLETED",
+                            target = session.label.ifBlank { "Foco profundo" },
+                            detail = "Sessão sincronizada (${session.durationMinutes} min)",
+                            durationMinutes = session.durationMinutes,
+                            timestamp = ts
+                        )
+                    )
+                }
             }
         }
     }
@@ -578,7 +835,21 @@ class RunsRepository(
                 .removePrefix("www.")
                 .substringBefore("/")
                 .substringBefore("?")
+                .substringBefore("#")
+                .substringBefore(":")
                 .trim('.')
+        }
+
+        fun extractSpecificUrlPattern(rawInput: String, cleanHost: String): String? {
+            val cleaned = rawInput.trim().lowercase()
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .removePrefix("www.")
+            val idx = cleaned.indexOf('/')
+            if (idx < 0) return null
+            val tail = cleaned.substring(idx + 1).trimEnd('/')
+            if (tail.isBlank()) return null
+            return "$cleanHost/$tail".take(160)
         }
 
         fun isValidDomain(domain: String): Boolean {
@@ -612,7 +883,6 @@ class RunsRepository(
                 } else if (startMin < endMin) {
                     nowMin in startMin until endMin
                 } else {
-                    // Janela que atravessa a meia-noite (ex.: 23:00 -> 07:00)
                     nowMin >= startMin || nowMin < endMin
                 }
             }

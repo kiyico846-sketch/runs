@@ -32,14 +32,12 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 
 /**
- * Motor local de proteção DNS via Android VpnService.
+ * Motor local de proteção DNS via Android VpnService (IPv4 + IPv6).
  *
- * Roteia apenas o servidor DNS virtual (10.111.222.2) para baixo impacto de bateria,
- * responde NXDOMAIN offline para domínios/palavras-chave bloqueadas e encaminha
- * consultas permitidas via socket protegido para 1.1.1.1.
- *
- * Nota técnica honesta: DNS criptografado (DoH/DoT), VPNs externas e tráfego direto por IP
- * podem contornar filtragem DNS pura. O app sinaliza essa limitação claramente na UI.
+ * Roteia DNS IPv4 (10.111.222.2) e IPv6 (fd00:1:111:222::2) localmente,
+ * responde sinkhole TTL=0 para domínios/palavras-chave/DoH bloqueados e encaminha
+ * consultas permitidas via socket protegido. Complementado pelo RunsBrowserShieldService
+ * para bloqueio imediato de buscas, links e abas já abertas em navegadores.
  */
 class RunsVpnService : VpnService() {
 
@@ -52,6 +50,9 @@ class RunsVpnService : VpnService() {
 
     @Volatile
     private var blockedKeywords: Set<String> = emptySet()
+
+    @Volatile
+    private var lastEventByDomain: MutableMap<String, Long> = mutableMapOf()
 
     override fun onCreate() {
         super.onCreate()
@@ -100,7 +101,14 @@ class RunsVpnService : VpnService() {
             .addAddress("10.111.222.1", 32)
             .addDnsServer("10.111.222.2")
             .addRoute("10.111.222.2", 32)
+            .addAddress("fd00:1:111:222::1", 128)
+            .addDnsServer("fd00:1:111:222::2")
+            .addRoute("fd00:1:111:222::2", 128)
             .setMtu(1500)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { builder.setMetered(false) }
+        }
 
         runCatching {
             builder.addDisallowedApplication(packageName)
@@ -119,7 +127,8 @@ class RunsVpnService : VpnService() {
             val input = FileInputStream(pfd.fileDescriptor)
             val output = FileOutputStream(pfd.fileDescriptor)
             val buffer = ByteArray(32767)
-            val upstreamAddress = InetAddress.getByName("1.1.1.1")
+            val primaryUpstream = InetAddress.getByName("1.1.1.1")
+            val secondaryUpstream = InetAddress.getByName("1.0.0.1")
 
             while (isActive) {
                 val readLen = runCatching { input.read(buffer) }.getOrDefault(-1)
@@ -127,7 +136,7 @@ class RunsVpnService : VpnService() {
                     if (readLen < 0) break
                     continue
                 }
-                handleIpPacket(buffer, readLen, output, upstreamAddress)
+                handleIpPacket(buffer, readLen, output, primaryUpstream, secondaryUpstream)
             }
         }
     }
@@ -136,14 +145,29 @@ class RunsVpnService : VpnService() {
         packet: ByteArray,
         length: Int,
         output: FileOutputStream,
-        upstreamAddress: InetAddress
+        primaryUpstream: InetAddress,
+        secondaryUpstream: InetAddress
+    ) {
+        if (length < 20) return
+        val version = (packet[0].toInt() ushr 4) and 0x0F
+        when (version) {
+            4 -> handleIpv4Packet(packet, length, output, primaryUpstream, secondaryUpstream)
+            6 -> handleIpv6Packet(packet, length, output, primaryUpstream, secondaryUpstream)
+        }
+    }
+
+    private fun handleIpv4Packet(
+        packet: ByteArray,
+        length: Int,
+        output: FileOutputStream,
+        primaryUpstream: InetAddress,
+        secondaryUpstream: InetAddress
     ) {
         if (length < 28) return
-        val version = (packet[0].toInt() ushr 4) and 0x0F
-        if (version != 4) return
         val ipHeaderLen = (packet[0].toInt() and 0x0F) * 4
+        if (ipHeaderLen < 20 || length < ipHeaderLen + 8) return
         val protocol = packet[9].toInt() and 0xFF
-        if (protocol != 17 || length < ipHeaderLen + 8) return // apenas UDP
+        if (protocol != 17) return // UDP apenas
 
         val dstPort = ((packet[ipHeaderLen + 2].toInt() and 0xFF) shl 8) or
             (packet[ipHeaderLen + 3].toInt() and 0xFF)
@@ -154,29 +178,78 @@ class RunsVpnService : VpnService() {
         if (dnsLen < 12) return
 
         val dnsPayload = packet.copyOfRange(dnsOffset, dnsOffset + dnsLen)
-        val queriedDomain = DnsRuleMatcher.parseQueryDomain(dnsPayload, dnsLen) ?: return
-        val matchedRule = DnsRuleMatcher.matchBlockedRule(queriedDomain, blockedDomains, blockedKeywords)
-
-        val responseDns: ByteArray = if (matchedRule != null) {
-            _blockedCountSession.value += 1
-            serviceScope.launch {
-                val repo = (application as RunsApplication).repository
-                repo.recordDomainBlocked(queriedDomain, "Regra aplicada: $matchedRule")
-            }
-            DnsRuleMatcher.buildNxDomainResponse(dnsPayload, dnsLen)
-        } else {
-            forwardDnsQuery(dnsPayload, upstreamAddress) ?: return
-        }
-
+        val responseDns = resolveDnsPayload(dnsPayload, dnsLen, primaryUpstream, secondaryUpstream) ?: return
         val responsePacket = DnsRuleMatcher.wrapDnsResponsePacket(packet, ipHeaderLen, responseDns)
         runCatching { output.write(responsePacket) }
+    }
+
+    private fun handleIpv6Packet(
+        packet: ByteArray,
+        length: Int,
+        output: FileOutputStream,
+        primaryUpstream: InetAddress,
+        secondaryUpstream: InetAddress
+    ) {
+        if (length < 48) return
+        val nextHeader = packet[6].toInt() and 0xFF
+        if (nextHeader != 17) return // UDP direto no cabeçalho base
+        val dstPort = ((packet[42].toInt() and 0xFF) shl 8) or (packet[43].toInt() and 0xFF)
+        if (dstPort != 53) return
+
+        val dnsOffset = 48
+        val dnsLen = length - dnsOffset
+        if (dnsLen < 12) return
+
+        val dnsPayload = packet.copyOfRange(dnsOffset, dnsOffset + dnsLen)
+        val responseDns = resolveDnsPayload(dnsPayload, dnsLen, primaryUpstream, secondaryUpstream) ?: return
+        val responsePacket = DnsRuleMatcher.wrapIpv6DnsResponsePacket(packet, responseDns)
+        runCatching { output.write(responsePacket) }
+    }
+
+    private fun resolveDnsPayload(
+        dnsPayload: ByteArray,
+        dnsLen: Int,
+        primaryUpstream: InetAddress,
+        secondaryUpstream: InetAddress
+    ): ByteArray? {
+        val queriedDomain = DnsRuleMatcher.parseQueryDomain(dnsPayload, dnsLen) ?: return null
+        val matched = DnsRuleMatcher.matchDomainDetailed(
+            queriedDomain = queriedDomain,
+            blockedDomains = blockedDomains,
+            blockedKeywords = blockedKeywords,
+            blockKnownDoh = true
+        )
+
+        return if (matched != null) {
+            if (matched.kind != "doh") {
+                _blockedCountSession.value += 1
+                val now = System.currentTimeMillis()
+                val lastAt = lastEventByDomain[queriedDomain] ?: 0L
+                if (now - lastAt > 4_000L) {
+                    lastEventByDomain[queriedDomain] = now
+                    serviceScope.launch {
+                        val repo = (application as RunsApplication).repository
+                        repo.recordRuleBlocked(
+                            kind = matched.kind,
+                            ruleKey = matched.ruleKey,
+                            targetLabel = queriedDomain,
+                            detail = "Bloqueado via DNS (${matched.displayReason})"
+                        )
+                    }
+                }
+            }
+            DnsRuleMatcher.buildSinkholeResponse(dnsPayload, dnsLen)
+        } else {
+            forwardDnsQuery(dnsPayload, primaryUpstream)
+                ?: forwardDnsQuery(dnsPayload, secondaryUpstream)
+        }
     }
 
     private fun forwardDnsQuery(queryPayload: ByteArray, upstream: InetAddress): ByteArray? {
         return runCatching {
             DatagramSocket().use { socket ->
                 protect(socket)
-                socket.soTimeout = 3500
+                socket.soTimeout = 3000
                 val reqPacket = DatagramPacket(queryPayload, queryPayload.size, upstream, 53)
                 socket.send(reqPacket)
                 val respBuf = ByteArray(2048)
@@ -259,22 +332,24 @@ class RunsVpnService : VpnService() {
 
         fun start(context: Context) {
             val intent = Intent(context, RunsVpnService::class.java).apply { action = ACTION_START }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, RunsVpnService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun reloadRules(context: Context) {
             if (!_isRunning.value) return
             val intent = Intent(context, RunsVpnService::class.java).apply { action = ACTION_RELOAD_RULES }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 }

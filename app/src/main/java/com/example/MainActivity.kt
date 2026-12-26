@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.assistant.RunsAssistantHelper
 import com.example.guardian.RunsCoachBackgroundService
 import com.example.ui.RunsApp
 import com.example.ui.RunsViewModel
@@ -30,9 +33,12 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var assistTriggerCounter by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleAssistIntent(intent)
         setContent {
             val auth = remember { Firebase.auth }
             val currentUser by remember(auth) { auth.authStateFlow() }
@@ -56,6 +62,7 @@ class MainActivity : ComponentActivity() {
                         RunsApp(
                             viewModel = vm,
                             currentUser = user,
+                            assistTrigger = assistTriggerCounter,
                             onSignOut = {
                                 scope.launch {
                                     RunsCoachBackgroundService.stop(this@MainActivity)
@@ -73,6 +80,21 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAssistIntent(intent)
+    }
+
+    private fun handleAssistIntent(incoming: Intent?) {
+        incoming ?: return
+        val isAssist = incoming.action == Intent.ACTION_ASSIST ||
+            incoming.getBooleanExtra(RunsAssistantHelper.EXTRA_OPEN_COACH_ASSIST, false)
+        if (isAssist) {
+            assistTriggerCounter += 1
         }
     }
 }

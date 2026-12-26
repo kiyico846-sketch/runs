@@ -82,6 +82,9 @@ interface ProtectionDao {
     @Delete
     suspend fun deleteSchedule(schedule: ScreenScheduleEntity)
 
+    @Query("SELECT * FROM screen_schedules WHERE mode = :mode AND LOWER(title) = LOWER(:title) LIMIT 1")
+    suspend fun findScheduleByModeAndTitle(mode: String, title: String): ScreenScheduleEntity?
+
     @Query("SELECT * FROM usage_events ORDER BY timestamp DESC LIMIT 120")
     fun observeRecentEvents(): Flow<List<UsageEventEntity>>
 
@@ -90,6 +93,9 @@ interface ProtectionDao {
 
     @Query("SELECT * FROM usage_events WHERE timestamp >= :since ORDER BY timestamp DESC")
     suspend fun getEventsSince(since: Long): List<UsageEventEntity>
+
+    @Query("SELECT COUNT(*) FROM usage_events WHERE eventType = :eventType AND ABS(timestamp - :ts) < 2500 AND durationMinutes = :dur")
+    suspend fun countSimilarEvent(eventType: String, ts: Long, dur: Int): Int
 
     @Insert
     suspend fun insertEvent(event: UsageEventEntity): Long

@@ -64,6 +64,36 @@
       },
       "required": ["userId", "title", "cadence", "currentStreak", "bestStreak", "lastCompletedEpochDay", "createdAt", "updatedAt"]
     },
+    "HabitCheckinDoc": {
+      "title": "HabitCheckinDoc",
+      "description": "Per-day habit completion record synced in real time.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "habitTitle": { "type": "string" },
+        "epochDay": { "type": "integer" },
+        "streakAtCheckin": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "habitTitle", "epochDay", "streakAtCheckin", "createdAt", "updatedAt"]
+    },
+    "FocusSessionDoc": {
+      "title": "FocusSessionDoc",
+      "description": "Immutable completed focus session record synced in real time.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "completedAtEpochMs": { "type": "integer" },
+        "dayEpoch": { "type": "integer" },
+        "source": { "type": "string", "enum": ["app", "coach"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "durationMinutes", "completedAtEpochMs", "dayEpoch", "source", "createdAt", "updatedAt"]
+    },
     "RestrictionDoc": {
       "title": "RestrictionDoc",
       "description": "Immutable blocked domain, keyword, or app restriction rule (cannot be deleted).",
@@ -141,6 +171,14 @@
     "/users/{userId}/habits/{habitId}": {
       "schema": { "$ref": "#/entities/HabitDoc" },
       "description": "User habits and streaks scoped by authenticated UID."
+    },
+    "/users/{userId}/habit_checkins/{checkinId}": {
+      "schema": { "$ref": "#/entities/HabitCheckinDoc" },
+      "description": "Real-time habit check-in history scoped by authenticated UID."
+    },
+    "/users/{userId}/focus_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSessionDoc" },
+      "description": "Immutable completed focus history scoped by authenticated UID."
     },
     "/users/{userId}/restrictions/{restrictionId}": {
       "schema": { "$ref": "#/entities/RestrictionDoc" },

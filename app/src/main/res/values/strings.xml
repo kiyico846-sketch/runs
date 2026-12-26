@@ -16,4 +16,7 @@
     <string name="error_pin_wrong">PIN incorreto. Tentativa registrada.</string>
     <string name="error_empty_title">Digite um título antes de salvar.</string>
     <string name="error_invalid_mcp_url">Informe uma URL HTTPS válida para o servidor MCP.</string>
+    <string name="runs_browser_shield_label">Runs — Escudo de Navegador</string>
+    <string name="runs_browser_shield_description">Bloqueia instantaneamente sites, links, termos de pesquisa proibidos e apps que atingiram o limite diário. Nunca lê senhas nem bloqueia os Ajustes do Android.</string>
+    <string name="runs_assistant_label">Runs Coach IA</string>
 </resources>

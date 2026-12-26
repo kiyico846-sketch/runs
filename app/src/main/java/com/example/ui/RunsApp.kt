@@ -38,7 +38,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.assistant.RunsAssistantHelper
 import com.example.data.local.ThemeMode
+import com.example.guardian.RunsBrowserShieldService
 import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
 import com.example.ui.components.CoachChatSheet
@@ -77,6 +79,7 @@ private enum class RunsRoute(
 fun RunsApp(
     viewModel: RunsViewModel,
     currentUser: FirebaseUser? = null,
+    assistTrigger: Int = 0,
     onSignOut: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,6 +104,12 @@ fun RunsApp(
     var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var pendingHardenedAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    LaunchedEffect(assistTrigger) {
+        if (assistTrigger > 0) {
+            showCoachSheet = true
+        }
+    }
 
     LaunchedEffect(currentUser?.uid) {
         if (currentUser != null) {
@@ -152,6 +161,17 @@ fun RunsApp(
                 viewModel.postToast("Não foi possível ativar. Abrindo configurações de administração.")
                 RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
             }
+        }
+    }
+
+    val assistantRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshSystemState()
+        if (RunsAssistantHelper.isDefaultAssistantHeld(context)) {
+            viewModel.postToast("Runs definido como Assistente de IA principal.")
+        } else {
+            viewModel.postToast("Você pode escolher o Runs nas configurações de Assistente padrão.")
         }
     }
 
@@ -252,6 +272,24 @@ fun RunsApp(
                     viewModel.postToast("Não foi possível abrir a tela de Admin do dispositivo.")
                 }
             }
+        }
+    }
+
+    fun openBrowserShieldSettings() {
+        val opened = RunsBrowserShieldService.openAccessibilitySettings(context)
+        if (!opened) {
+            viewModel.postToast("Abra Acessibilidade no Android e ative o Escudo de Navegador do Runs.")
+        }
+    }
+
+    fun requestDefaultAssistant() {
+        val roleIntent = RunsAssistantHelper.buildRequestAssistantRoleIntent(context)
+        if (roleIntent != null) {
+            val launched = runCatching { assistantRoleLauncher.launch(roleIntent) }.isSuccess
+            if (launched) return
+        }
+        if (!RunsAssistantHelper.openAssistantSystemSettings(context)) {
+            viewModel.postToast("Abra Configurações → Apps padrão → Assistente digital para escolher o Runs.")
         }
     }
 
@@ -454,6 +492,7 @@ fun RunsApp(
                                             onStartFocus = { min -> viewModel.startFocusSession(min) },
                                             onCancelFocus = { viewModel.cancelFocusSession() },
                                             onOpenUsageAccessSettings = ::openUsageAccessSettings,
+                                            onOpenBrowserShieldSettings = ::openBrowserShieldSettings,
                                             onOpenPersistenceSettings = {
                                                 expandPersistenceTrigger++
                                                 navigateTab(RunsRoute.SETTINGS.route)
@@ -534,6 +573,8 @@ fun RunsApp(
                                             onToggleMcpConfirmation = viewModel::toggleMcpConfirmationRequired,
                                             onClearAuditLogs = viewModel::clearAuditLogs,
                                             onOpenUsageAccessSettings = ::openUsageAccessSettings,
+                                            onOpenBrowserShieldSettings = ::openBrowserShieldSettings,
+                                            onRequestDefaultAssistant = ::requestDefaultAssistant,
                                             onOpenOverlaySettings = ::openOverlaySettings,
                                             onOpenVpnSettings = ::openVpnSettings,
                                             onOpenBatterySettings = ::openBatterySettings,

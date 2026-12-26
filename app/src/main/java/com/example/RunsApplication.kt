@@ -8,6 +8,7 @@ import com.example.data.local.RunsPreferences
 import com.example.mcp.CoachToolDispatcher
 import com.example.mcp.McpClient
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 
 class RunsApplication : Application() {
@@ -26,6 +27,9 @@ class RunsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            FirebaseApp.initializeApp(this)
+        }
         database = RunsDatabase.getInstance(this)
         preferences = RunsPreferences(this)
         cloudRepository = RunsCloudRepository(this, Firebase.auth)

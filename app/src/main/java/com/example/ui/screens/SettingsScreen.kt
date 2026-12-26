@@ -56,6 +56,8 @@ fun SettingsScreen(
     onToggleMcpConfirmation: (CoachPermissionEntity) -> Unit,
     onClearAuditLogs: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    onOpenBrowserShieldSettings: () -> Unit = {},
+    onRequestDefaultAssistant: () -> Unit = {},
     onOpenOverlaySettings: () -> Unit,
     onOpenVpnSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
@@ -130,7 +132,7 @@ fun SettingsScreen(
         contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item {
+        item(key = "header_section") {
             Text(
                 text = "Ajustes",
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
@@ -139,7 +141,7 @@ fun SettingsScreen(
         }
 
         // Cartão minimalista de perfil estilo Apple Account com a nova logo azul
-        item {
+        item(key = "profile_section") {
             InsetGroupedSection(modifier = Modifier.runsStaggeredEntrance(0)) {
                 Row(
                     modifier = Modifier
@@ -304,7 +306,7 @@ fun SettingsScreen(
         }
 
         // Aparência & Mascote (limpo com badges coloridos estilo iOS)
-        item {
+        item(key = "appearance_section") {
             InsetGroupedSection(
                 title = "Aparência & Companheiro",
                 modifier = Modifier.runsStaggeredEntrance(1)
@@ -391,14 +393,28 @@ fun SettingsScreen(
             }
         }
 
-        // Coach MCP (Link 24h para agente externo + Servidor remoto opcional)
-        item {
+        // Coach MCP (Link 24h para agente externo + Assistente padrão + Servidor remoto)
+        item(key = "mcp_section") {
             InsetGroupedSection(
-                title = "Inteligência MCP",
-                footer = "O serviço 24h em segundo plano mantém o servidor MCP local e a escuta na nuvem ativos para seu agente de IA agir como coach.",
+                title = "Inteligência MCP & Assistente",
+                footer = "Definir o Runs como Assistente de IA principal abre o mascote coach a qualquer hora pelo gesto do sistema. A sobreposição flutuante acima é opcional para manter o mascote visível sobre outros apps.",
                 modifier = Modifier.runsStaggeredEntrance(2)
             ) {
                 val mcpConnected = state.coachConnection.status == "CONECTADO"
+                PermissionActionRow(
+                    icon = RunsSymbols.ChatCore,
+                    badgeColor = RunsTheme.colors.coach,
+                    title = if (state.permissions.isDefaultAssistantHeld) {
+                        "Assistente de IA principal (Ativo)"
+                    } else {
+                        "Definir como Assistente de IA principal"
+                    },
+                    granted = state.permissions.isDefaultAssistantHeld,
+                    actionText = if (state.permissions.isDefaultAssistantHeld) "Configurado" else "Ativar",
+                    onClick = onRequestDefaultAssistant,
+                    buttonTestTag = "settings_default_assistant_button"
+                )
+                InsetDivider()
                 SettingToggleRow(
                     icon = RunsSymbols.SyncWaves,
                     badgeColor = if (state.mcpService24hRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
@@ -678,7 +694,7 @@ fun SettingsScreen(
         }
 
         // Persistência após reinício & Anti-desinstalação
-        item {
+        item(key = "persistence_section") {
             InsetGroupedSection(
                 title = "Reinício & Proteção Crítica",
                 footer = "Desativar funções críticas exige digitar 15 frases aleatórias longas sem colar texto. O Modo Sono bloqueia a tela e restringe apps no horário de dormir.",
@@ -819,7 +835,7 @@ fun SettingsScreen(
         }
 
         // Atualizações do aplicativo (somente botão Atualizar app, sem exibir URL do repositório)
-        item {
+        item(key = "updates_section") {
             InsetGroupedSection(
                 title = "Atualizações do app",
                 footer = "Novas versões em APK são baixadas diretamente dentro do app e abrem o instalador oficial do Android.",
@@ -950,12 +966,22 @@ fun SettingsScreen(
         }
 
         // Permissões Android + Privacidade & Onboarding
-        item {
+        item(key = "system_privacy_section") {
             InsetGroupedSection(
                 title = "Sistema & Privacidade",
-                footer = "O Runs segue princípios de transparência total: nunca oculta monitoramento nem usa acessibilidade para bloquear ajustes do Android.",
+                footer = "O Runs segue princípios de transparência total: o Escudo de Navegador inspeciona apenas barras de endereço e buscas em navegadores para bloqueio imediato, sem ler senhas ou Configurações do Android.",
                 modifier = Modifier.runsStaggeredEntrance(5)
             ) {
+                PermissionActionRow(
+                    icon = RunsSymbols.ShieldHexBold,
+                    badgeColor = RunsTheme.colors.success,
+                    title = "Escudo de navegador (links, buscas e abas)",
+                    granted = state.permissions.isBrowserShieldEnabled,
+                    actionText = if (state.permissions.isBrowserShieldEnabled) "Gerenciar" else "Ativar",
+                    onClick = onOpenBrowserShieldSettings,
+                    buttonTestTag = "settings_browser_shield_button"
+                )
+                InsetDivider()
                 PermissionActionRow(
                     icon = RunsSymbols.UsageBars,
                     badgeColor = Color(0xFF0A84FF),
