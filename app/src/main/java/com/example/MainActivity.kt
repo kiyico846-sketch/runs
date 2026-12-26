@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,6 +26,7 @@ import com.example.ui.RunsApp
 import com.example.ui.RunsViewModel
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.GoogleAuthHelper
+import com.example.ui.auth.GoogleAuthOutcome
 import com.example.ui.auth.authStateFlow
 import com.example.ui.components.RunsSplashOverlay
 import com.example.ui.theme.MyApplicationTheme
@@ -40,33 +42,67 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handleAssistIntent(intent)
         setContent {
+            val app = application as RunsApplication
             val auth = remember { Firebase.auth }
             val currentUser by remember(auth) { auth.authStateFlow() }
                 .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+            val useWithoutAccount by remember(app) { app.preferences.useWithoutAccount }
+                .collectAsStateWithLifecycle(initialValue = false)
             var showSplash by remember { mutableStateOf(true) }
             val scope = rememberCoroutineScope()
             val systemDark = isSystemInDarkTheme()
 
+            LaunchedEffect(currentUser?.uid) {
+                if (currentUser != null) {
+                    app.preferences.setUseWithoutAccount(false)
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 val user = currentUser
-                if (user == null) {
+                if (user == null && !useWithoutAccount) {
                     MyApplicationTheme(darkTheme = systemDark) {
-                        AuthScreen(onAuthenticated = {})
+                        AuthScreen(
+                            onAuthenticated = {
+                                scope.launch { app.preferences.setUseWithoutAccount(false) }
+                            },
+                            onContinueWithoutAccount = {
+                                scope.launch { app.preferences.setUseWithoutAccount(true) }
+                            }
+                        )
                     }
                 } else {
-                    key(user.uid) {
+                    val isLocalMode = user == null
+                    val sessionKey = user?.uid ?: "local_guest"
+                    key(sessionKey) {
                         val vm: RunsViewModel = viewModel(
-                            key = user.uid,
+                            key = sessionKey,
                             factory = ViewModelProvider.AndroidViewModelFactory.getInstance(application)
                         )
                         RunsApp(
                             viewModel = vm,
                             currentUser = user,
+                            isLocalMode = isLocalMode,
                             assistTrigger = assistTriggerCounter,
                             onSignOut = {
                                 scope.launch {
+                                    app.preferences.setUseWithoutAccount(false)
                                     RunsCoachBackgroundService.stop(this@MainActivity)
                                     GoogleAuthHelper.signOutCleanly(this@MainActivity)
+                                }
+                            },
+                            onConnectGoogleAccount = {
+                                scope.launch {
+                                    when (val res = GoogleAuthHelper.signInWithGoogle(this@MainActivity)) {
+                                        is GoogleAuthOutcome.Success -> {
+                                            app.preferences.setUseWithoutAccount(false)
+                                            vm.postToast("Conta Google conectada. Sincronizando dados...")
+                                        }
+                                        GoogleAuthOutcome.Cancelled -> Unit
+                                        is GoogleAuthOutcome.Error -> {
+                                            vm.postToast(res.message)
+                                        }
+                                    }
                                 }
                             }
                         )

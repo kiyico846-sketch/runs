@@ -139,6 +139,7 @@ data class RunsUiState(
     val mcpTokenConfigured: Boolean = false,
     val isMcpBusy: Boolean = false,
     val accountEmail: String = "",
+    val isLocalMode: Boolean = false,
     val mcpEndpointUrl: String = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
     val mcpBridgeId: String = "",
     val mcpBridgeSecret: String = "",
@@ -612,7 +613,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         displayName: String?,
         email: String?
     ) {
-        _uiState.update { it.copy(accountEmail = email.orEmpty()) }
+        _uiState.update { it.copy(accountEmail = email.orEmpty(), isLocalMode = false) }
         viewModelScope.launch(Dispatchers.IO) {
             val (bridgeId, secret) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId(uid))
             _uiState.update {
@@ -628,6 +629,25 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 lastSyncedUid = uid
                 repo.syncWithCloudOnLogin(uid, displayName)
                 repo.startRealtimeCloudSync(viewModelScope)
+            }
+            if (prefs.isMcpServer24hEnabledSnapshot()) {
+                RunsCoachBackgroundService.start(context.applicationContext)
+            }
+        }
+    }
+
+    fun onLocalModeStarted(context: Context) {
+        _uiState.update { it.copy(accountEmail = "", isLocalMode = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val (bridgeId, secret) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId("local_device"))
+            _uiState.update {
+                it.copy(
+                    mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
+                    mcpBridgeId = bridgeId,
+                    mcpBridgeSecret = secret,
+                    mcpBridgeLink = LocalMcpHttpServer.buildAgentLinkUri(bridgeId, secret),
+                    mcpJsonConfig = LocalMcpHttpServer.buildAgentJsonConfig(bridgeId, secret)
+                )
             }
             if (prefs.isMcpServer24hEnabledSnapshot()) {
                 RunsCoachBackgroundService.start(context.applicationContext)

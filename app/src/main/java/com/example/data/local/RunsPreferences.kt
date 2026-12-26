@@ -65,6 +65,7 @@ class RunsPreferences(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val USE_WITHOUT_ACCOUNT = booleanPreferencesKey("use_without_account")
     }
 
     val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
@@ -100,6 +101,7 @@ class RunsPreferences(private val context: Context) {
     val autoCheckUpdates: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.AUTO_CHECK_UPDATES] ?: true }
     val dismissedUpdateVersion: Flow<String> = context.runsDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
     val lastUpdateCheckMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.LAST_UPDATE_CHECK_MS] ?: 0L }
+    val useWithoutAccount: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.USE_WITHOUT_ACCOUNT] ?: false }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -143,6 +145,10 @@ class RunsPreferences(private val context: Context) {
 
     suspend fun setLastUpdateCheckMs(epochMs: Long) {
         context.runsDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = epochMs }
+    }
+
+    suspend fun setUseWithoutAccount(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.USE_WITHOUT_ACCOUNT] = enabled }
     }
 
     suspend fun setBlockAdultEnabled(enabled: Boolean) {

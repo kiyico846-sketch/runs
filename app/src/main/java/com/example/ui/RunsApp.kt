@@ -55,6 +55,7 @@ import com.example.ui.components.UpdateAvailableDialog
 import com.example.update.AppUpdateChecker
 import com.example.ui.screens.HabitsScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LandingPageDialog
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProgressScreen
 import com.example.ui.screens.ProtectionScreen
@@ -79,8 +80,10 @@ private enum class RunsRoute(
 fun RunsApp(
     viewModel: RunsViewModel,
     currentUser: FirebaseUser? = null,
+    isLocalMode: Boolean = false,
     assistTrigger: Int = 0,
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    onConnectGoogleAccount: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -100,6 +103,7 @@ fun RunsApp(
     var showCoachSheet by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
+    var showLandingPage by remember { mutableStateOf(false) }
     var habitsCreateTrigger by remember { mutableIntStateOf(0) }
     var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -111,7 +115,7 @@ fun RunsApp(
         }
     }
 
-    LaunchedEffect(currentUser?.uid) {
+    LaunchedEffect(currentUser?.uid, isLocalMode) {
         if (currentUser != null) {
             viewModel.onUserAuthenticated(
                 context = context,
@@ -119,6 +123,8 @@ fun RunsApp(
                 displayName = currentUser.displayName,
                 email = currentUser.email
             )
+        } else if (isLocalMode) {
+            viewModel.onLocalModeStarted(context)
         }
     }
 
@@ -637,6 +643,7 @@ fun RunsApp(
                                             },
                                             onTriggerBedtimeLockNow = { viewModel.triggerBedtimeLockNow(context) },
                                             onSignOut = onSignOut,
+                                            onConnectGoogleAccount = onConnectGoogleAccount,
                                             onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                                             onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                             onTriggerOneTapUpdate = {
@@ -647,7 +654,8 @@ fun RunsApp(
                                             onUpdateMascotName = viewModel::updateMascotName,
                                             onUpdateDailyFocusGoal = viewModel::updateDailyFocusGoalMinutes,
                                             onReopenOnboarding = viewModel::reopenOnboarding,
-                                            onOpenPrivacySummary = { showPrivacySheet = true }
+                                            onOpenPrivacySummary = { showPrivacySheet = true },
+                                            onOpenLandingPage = { showLandingPage = true }
                                         )
                                     }
                                 }
@@ -711,6 +719,13 @@ fun RunsApp(
 
                 if (showPrivacySheet) {
                     PrivacySummarySheet(onDismiss = { showPrivacySheet = false })
+                }
+
+                if (showLandingPage) {
+                    LandingPageDialog(
+                        onOpenExternalUrl = ::openUpdateUrl,
+                        onDismiss = { showLandingPage = false }
+                    )
                 }
 
                 if (showSetPinDialog) {

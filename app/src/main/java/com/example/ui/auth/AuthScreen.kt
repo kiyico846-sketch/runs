@@ -17,10 +17,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.mascot.MascotEmotion
 import com.example.mascot.RunsMascot
 import com.example.ui.components.RunsCard
@@ -32,7 +34,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
-    onAuthenticated: () -> Unit
+    onAuthenticated: () -> Unit,
+    onContinueWithoutAccount: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -242,6 +245,33 @@ fun AuthScreen(
                             )
                         }
                     }
+
+                    OutlinedButton(
+                        onClick = {
+                            haptics.tick()
+                            onContinueWithoutAccount()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, RunsTheme.colors.borderStrong),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("continue_without_account_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_continue_without_account),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.auth_local_mode_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                 }
             }
         }

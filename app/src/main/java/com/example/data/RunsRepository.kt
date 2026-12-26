@@ -28,6 +28,8 @@ class RunsRepository(
     private val disciplineDao = db.disciplineDao()
     private val mascotCoachDao = db.mascotAndCoachDao()
     private val realtimeSyncJobs = mutableListOf<Job>()
+    private val activeCloud: RunsCloudRepository?
+        get() = cloud?.takeIf { it.isAuthenticated() }
 
     /**
      * Callback opcional (ex.: RunsApplication) para acordar o mascote flutuante
@@ -97,7 +99,7 @@ class RunsRepository(
         if (specificLink != null) {
             protectionDao.insertKeyword(BlockedKeywordEntity(keyword = specificLink, isEnabled = true))
             logEvent("RULE_UPDATED", specificLink, "Link específico bloqueado ($category)")
-            cloud?.upsertRestriction(
+            activeCloud?.upsertRestriction(
                 kind = "keyword",
                 target = specificLink,
                 category = "link",
@@ -111,7 +113,7 @@ class RunsRepository(
             BlockedDomainEntity(domain = cleanHost, category = category, source = "usuario", isEnabled = true)
         )
         logEvent("RULE_UPDATED", cleanHost, "Domínio adicionado permanentemente ($category)")
-        cloud?.upsertRestriction(
+        activeCloud?.upsertRestriction(
             kind = "domain",
             target = cleanHost,
             category = category,
@@ -124,7 +126,7 @@ class RunsRepository(
     suspend fun toggleDomain(entity: BlockedDomainEntity) {
         val nextEnabled = !entity.isEnabled
         protectionDao.updateDomain(entity.copy(isEnabled = nextEnabled, updatedAt = System.currentTimeMillis()))
-        cloud?.upsertRestriction(
+        activeCloud?.upsertRestriction(
             kind = "domain",
             target = entity.domain,
             category = entity.category,
@@ -150,7 +152,7 @@ class RunsRepository(
         if (clean.length < 3) return false
         protectionDao.insertKeyword(BlockedKeywordEntity(keyword = clean, isEnabled = true))
         logEvent("RULE_UPDATED", clean, "Palavra-chave adicionada permanentemente")
-        cloud?.upsertRestriction(
+        activeCloud?.upsertRestriction(
             kind = "keyword",
             target = clean,
             category = "palavra",
@@ -163,7 +165,7 @@ class RunsRepository(
     suspend fun toggleKeyword(entity: BlockedKeywordEntity) {
         val nextEnabled = !entity.isEnabled
         protectionDao.updateKeyword(entity.copy(isEnabled = nextEnabled, updatedAt = System.currentTimeMillis()))
-        cloud?.upsertRestriction(
+        activeCloud?.upsertRestriction(
             kind = "keyword",
             target = entity.keyword,
             category = "palavra",
@@ -211,7 +213,7 @@ class RunsRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
-        cloud?.upsertRestriction(
+        activeCloud?.upsertRestriction(
             kind = "app_limit",
             target = packageName,
             category = label.take(40),
@@ -235,7 +237,7 @@ class RunsRepository(
         } else {
             protectionDao.updateSchedule(schedule.copy(updatedAt = System.currentTimeMillis()))
         }
-        cloud?.upsertSchedule(
+        activeCloud?.upsertSchedule(
             title = schedule.title,
             startHour = schedule.startHour,
             startMinute = schedule.startMinute,
@@ -249,7 +251,7 @@ class RunsRepository(
     suspend fun toggleSchedule(schedule: ScreenScheduleEntity) {
         val next = !schedule.isEnabled
         protectionDao.updateSchedule(schedule.copy(isEnabled = next, updatedAt = System.currentTimeMillis()))
-        cloud?.upsertSchedule(
+        activeCloud?.upsertSchedule(
             title = schedule.title,
             startHour = schedule.startHour,
             startMinute = schedule.startMinute,
@@ -262,7 +264,7 @@ class RunsRepository(
 
     suspend fun deleteSchedule(schedule: ScreenScheduleEntity) {
         protectionDao.deleteSchedule(schedule)
-        cloud?.deleteSchedule(schedule.title, schedule.mode)
+        activeCloud?.deleteSchedule(schedule.title, schedule.mode)
     }
 
     suspend fun getActiveSchedulesSnapshot(): List<ScreenScheduleEntity> = protectionDao.getActiveSchedules()
@@ -297,7 +299,7 @@ class RunsRepository(
                 )
             )
         }
-        cloud?.upsertSchedule(
+        activeCloud?.upsertSchedule(
             title = existing?.title ?: "Horário de Dormir",
             startHour = sH,
             startMinute = sM,
@@ -340,7 +342,7 @@ class RunsRepository(
         )
         unlockAchievement("FIRST_FOCUS")
         recordMascotEvent("FOCUS_COMPLETED", "CELEBRANDO", "Parabéns! Você completou $safeDur min de foco!")
-        cloud?.recordFocusSession(
+        activeCloud?.recordFocusSession(
             label = cleanLabel,
             durationMinutes = safeDur,
             completedAtEpochMs = nowMs,
@@ -358,7 +360,7 @@ class RunsRepository(
         val id = disciplineDao.insertGoal(
             GoalEntity(title = cleanTitle, description = cleanDesc, frequency = frequency)
         )
-        cloud?.upsertGoal(cleanTitle, cleanDesc, frequency, completed = false)
+        activeCloud?.upsertGoal(cleanTitle, cleanDesc, frequency, completed = false)
         return id
     }
 
@@ -372,7 +374,7 @@ class RunsRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
-        cloud?.upsertGoal(goal.title, goal.description, goal.frequency, completed = nowCompleted)
+        activeCloud?.upsertGoal(goal.title, goal.description, goal.frequency, completed = nowCompleted)
         if (nowCompleted) {
             logEvent("GOAL_COMPLETED", goal.title, "Meta ${goal.frequency} concluída")
             unlockAchievement("FIRST_GOAL")
@@ -383,7 +385,7 @@ class RunsRepository(
 
     suspend fun deleteGoal(goal: GoalEntity) {
         disciplineDao.deleteGoal(goal)
-        cloud?.deleteGoal(goal.title, goal.frequency)
+        activeCloud?.deleteGoal(goal.title, goal.frequency)
     }
 
     suspend fun addHabit(title: String, category: String, targetPerWeek: Int): Long {
@@ -391,7 +393,7 @@ class RunsRepository(
         val id = disciplineDao.insertHabit(
             HabitEntity(title = cleanTitle, category = category, targetPerWeek = targetPerWeek.coerceIn(1, 7))
         )
-        cloud?.upsertHabit(cleanTitle, "diario", 0, 0, -1L)
+        activeCloud?.upsertHabit(cleanTitle, "diario", 0, 0, -1L)
         return id
     }
 
@@ -405,8 +407,8 @@ class RunsRepository(
                 updatedAt = System.currentTimeMillis()
             )
             disciplineDao.updateHabit(updated)
-            cloud?.upsertHabit(habit.title, "diario", newStreak, habit.bestStreak, -1L)
-            cloud?.deleteHabitCheckin(habit.title, todayEpochDay)
+            activeCloud?.upsertHabit(habit.title, "diario", newStreak, habit.bestStreak, -1L)
+            activeCloud?.deleteHabitCheckin(habit.title, todayEpochDay)
             return updated
         }
         val wasYesterday = habit.lastCompletedEpochDay == todayEpochDay - 1
@@ -419,8 +421,8 @@ class RunsRepository(
             updatedAt = System.currentTimeMillis()
         )
         disciplineDao.updateHabit(updated)
-        cloud?.upsertHabit(habit.title, "diario", newStreak, newBest, todayEpochDay)
-        cloud?.recordHabitCheckin(habit.title, todayEpochDay, newStreak)
+        activeCloud?.upsertHabit(habit.title, "diario", newStreak, newBest, todayEpochDay)
+        activeCloud?.recordHabitCheckin(habit.title, todayEpochDay, newStreak)
         logEvent("HABIT_COMPLETED", habit.title, "Sequência atual: $newStreak dia(s)")
         if (newStreak >= 3) unlockAchievement("STREAK_3")
         if (newStreak >= 7) unlockAchievement("STREAK_7")
@@ -436,7 +438,7 @@ class RunsRepository(
 
     suspend fun deleteHabit(habit: HabitEntity) {
         disciplineDao.deleteHabit(habit)
-        cloud?.deleteHabit(habit.title)
+        activeCloud?.deleteHabit(habit.title)
     }
 
     suspend fun getGoalsSnapshot(): List<GoalEntity> = disciplineDao.getGoalsSnapshot()
@@ -490,7 +492,7 @@ class RunsRepository(
         mascotCoachDao.insertCoachMessage(
             CoachMessageEntity(sender = sender, content = content, emotionHint = emotionHint)
         )
-        cloud?.addMcpMessage(sender = sender, content = content, sourceAgent = "Runs")
+        activeCloud?.addMcpMessage(sender = sender, content = content, sourceAgent = "Runs")
     }
 
     suspend fun clearCoachMessages() = mascotCoachDao.clearCoachMessages()
@@ -828,7 +830,7 @@ class RunsRepository(
         mascotName: String,
         dailyFocusGoalMinutes: Int
     ) {
-        val remote = cloud ?: return
+        val remote = activeCloud ?: return
         val (bridgeId, _) = prefs.ensureMcpBridgeCredentials()
         val bedtime = protectionDao.getBedtimeSchedule()
         remote.upsertUserProfile(

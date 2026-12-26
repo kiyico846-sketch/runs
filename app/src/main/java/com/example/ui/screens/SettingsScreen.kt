@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,7 @@ fun SettingsScreen(
     onToggleSleepScreenLock: (Boolean) -> Unit,
     onTriggerBedtimeLockNow: () -> Unit,
     onSignOut: () -> Unit,
+    onConnectGoogleAccount: () -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onTriggerOneTapUpdate: () -> Unit,
@@ -84,7 +86,8 @@ fun SettingsScreen(
     onUpdateMascotName: (String) -> Unit,
     onUpdateDailyFocusGoal: (Int) -> Unit,
     onReopenOnboarding: () -> Unit,
-    onOpenPrivacySummary: () -> Unit
+    onOpenPrivacySummary: () -> Unit,
+    onOpenLandingPage: () -> Unit
 ) {
     val haptics = rememberRunsHaptics()
     val listState = rememberLazyListState()
@@ -174,7 +177,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
-                            text = "$displayMascot · Meta ${formatMinutesCompact(state.dailyFocusGoalMinutes)}/dia",
+                            text = if (state.isLocalMode) {
+                                "$displayMascot · Modo local · Meta ${formatMinutesCompact(state.dailyFocusGoalMinutes)}/dia"
+                            } else {
+                                "$displayMascot · Meta ${formatMinutesCompact(state.dailyFocusGoalMinutes)}/dia"
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -285,24 +292,50 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text("Conta sincronizada", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = state.accountEmail.ifBlank { "Conectada ao Cloud Firestore" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onSignOut()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("settings_sign_out_button")
-                            ) {
-                                Icon(RunsSymbols.SignOutExit, contentDescription = null, modifier = Modifier.size(16.dp), tint = RunsTheme.colors.danger)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sair", color = RunsTheme.colors.danger)
+                            if (state.isLocalMode) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.settings_local_account_title),
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_local_account_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        onConnectGoogleAccount()
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_connect_google_button")
+                                ) {
+                                    Text(stringResource(R.string.settings_connect_google))
+                                }
+                            } else {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Conta sincronizada", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = state.accountEmail.ifBlank { "Conectada ao Cloud Firestore" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onSignOut()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("settings_sign_out_button")
+                                ) {
+                                    Icon(RunsSymbols.SignOutExit, contentDescription = null, modifier = Modifier.size(16.dp), tint = RunsTheme.colors.danger)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Sair", color = RunsTheme.colors.danger)
+                                }
                             }
                         }
                     }
@@ -1078,6 +1111,43 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    InsetDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable {
+                                haptics.tick()
+                                onOpenLandingPage()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_visit_landing_page_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsIconBadge(RunsSymbols.GlobeLine, Color(0xFF0A84FF))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_visit_landing_page),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_visit_landing_page_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(
+                            imageVector = RunsSymbols.ChevronRight,
+                            contentDescription = null,
+                            tint = RunsTheme.colors.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

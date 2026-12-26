@@ -163,6 +163,8 @@ class RunsCloudRepository(
         context.getString(R.string.firestore_database_id)
     )
 
+    fun isAuthenticated(): Boolean = auth.currentUser != null
+
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Usuário não autenticado.")
 

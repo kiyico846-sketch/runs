@@ -19,4 +19,15 @@
     <string name="runs_browser_shield_label">Runs — Escudo de Navegador</string>
     <string name="runs_browser_shield_description">Bloqueia instantaneamente sites, links, termos de pesquisa proibidos e apps que atingiram o limite diário. Nunca lê senhas nem bloqueia os Ajustes do Android.</string>
     <string name="runs_assistant_label">Runs Coach IA</string>
+    <string name="settings_visit_landing_page">Visitar página de destino</string>
+    <string name="settings_visit_landing_page_subtitle">Ver versões, novidades e guia de instalação</string>
+    <string name="landing_page_title">Runs — Página Oficial</string>
+    <string name="landing_page_subtitle">Versões e novidades</string>
+    <string name="landing_page_close">Fechar página de destino</string>
+    <string name="landing_page_open_browser">Abrir releases no navegador</string>
+    <string name="auth_continue_without_account">Continuar sem conta</string>
+    <string name="auth_local_mode_note">Modo local: os seus dados ficam salvos neste aparelho e você pode conectar o Google depois em Ajustes.</string>
+    <string name="settings_local_account_title">Modo local (sem conta)</string>
+    <string name="settings_local_account_subtitle">Dados salvos neste aparelho. Conecte para sincronizar.</string>
+    <string name="settings_connect_google">Conectar Google</string>
 </resources>
