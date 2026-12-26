@@ -1,0 +1,6 @@
+README.md
+test.mjs
+Dockerfile
+.dockerignore
+*.log
+.DS_Store

@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="pt" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Descarrega a versão mais recente do Runs para Android. Companheiro de foco com mascote AIMO, escudo DNS e navegador imediato, Modo Sono e Coach IA 24h." />
+  <meta name="theme-color" content="#05070B" id="meta-theme-color" />
+  <title>Runs — Download Oficial para Android</title>
+  <link rel="icon" type="image/jpeg" href="assets/runs-logo.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="theme-init.js"></script>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+
+  <!-- Navegação Translúcida Liquid Glass -->
+  <header class="site-header" id="top">
+    <nav class="nav-shell glass-panel" aria-label="Navegação principal">
+      <a href="#top" class="brand">
+        <img src="assets/runs-logo.jpg" alt="Logo do Runs" class="brand-logo" width="34" height="34" />
+        <span class="brand-name">Runs</span>
+      </a>
+      <div class="nav-links">
+        <a href="#mascote">Mascote</a>
+        <a href="#recursos">Recursos</a>
+        <a href="#coach-api">Coach IA</a>
+        <a href="#versoes">Versões</a>
+        <a href="#instalar">Instalar</a>
+      </div>
+      <div class="nav-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          id="theme-toggle"
+          aria-label="Alternar entre tema escuro OLED e claro"
+          title="Alternar tema"
+        >
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <a href="#versoes" class="btn btn-primary btn-sm" id="nav-download-btn">Baixar APK</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Herói + Estúdio Interativo do Mascote -->
+    <section class="hero container">
+      <div class="hero-copy reveal">
+        <div class="status-pill" id="hero-status-pill">
+          <span class="status-dot" id="hero-status-dot"></span>
+          <span id="hero-status-text">A verificar GitHub Releases...</span>
+        </div>
+
+        <h1 class="hero-title">
+          O teu foco protegido por um companheiro vivo.
+        </h1>
+        <p class="hero-subtitle">
+          O <strong>Runs</strong> bloqueia sites, pesquisas e apps que te distraem em tempo real, protege o teu sono e acompanha-te com um mascote inteligente que reaparece apenas quando precisas.
+        </p>
+
+        <div class="hero-cta-row">
+          <a
+            href="https://github.com/kiyico846-sketch/runs/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-primary btn-lg"
+            id="hero-download-btn"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span id="hero-download-label">Ver versões no GitHub</span>
+          </a>
+          <a href="#versoes" class="btn btn-secondary btn-lg">
+            <span>Histórico de versões</span>
+          </a>
+        </div>
+
+        <dl class="hero-meta glass-panel" id="hero-meta">
+          <div class="meta-item">
+            <dt>Versão atual</dt>
+            <dd class="tabular" id="meta-version">—</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Lançamento</dt>
+            <dd class="tabular" id="meta-date">—</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Tamanho</dt>
+            <dd class="tabular" id="meta-size">—</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Compatibilidade</dt>
+            <dd class="tabular">Android 7.0+</dd>
+          </div>
+        </dl>
+
+        <p class="hero-footnote" id="hero-release-note">
+          Fonte oficial: <a href="https://github.com/kiyico846-sketch/runs/releases" target="_blank" rel="noopener noreferrer">github.com/kiyico846-sketch/runs</a>
+        </p>
+      </div>
+
+      <!-- Laboratório Interativo do Mascote AIMO -->
+      <div class="hero-visual reveal" id="mascote">
+        <div class="mascot-stage glass-panel">
+          <div class="stage-top">
+            <span class="mini-badge" id="mascot-emotion-badge">Feliz · Orbe</span>
+            <div class="segmented" role="tablist" aria-label="Estilo visual do mascote">
+              <button type="button" class="seg-btn active" data-style="AURA_GLASS" role="tab" aria-selected="true">Aura Vítreo</button>
+              <button type="button" class="seg-btn" data-style="AIMO_FLAT" role="tab" aria-selected="false">AIMO Flat</button>
+            </div>
+          </div>
+
+          <div class="canvas-wrap">
+            <div class="stage-glow" id="stage-glow" aria-hidden="true"></div>
+            <canvas
+              id="mascot-canvas"
+              width="320"
+              height="320"
+              role="img"
+              aria-label="Prévia animada e interativa do mascote Runs. Clica para o fazer sorrir."
+              title="Clica no mascote para interagir"
+            ></canvas>
+          </div>
+
+          <div class="mascot-bubble" id="mascot-bubble" aria-live="polite">
+            Estou aqui contigo! Clica em mim ou escolhe uma expressão abaixo.
+          </div>
+
+          <div class="expr-row" role="group" aria-label="Expressões do mascote">
+            <button type="button" class="chip-btn" data-expr="blink">Piscar</button>
+            <button type="button" class="chip-btn" data-expr="smile">Sorrir</button>
+            <button type="button" class="chip-btn" data-expr="wink">Piscadela</button>
+            <button type="button" class="chip-btn" data-expr="wave">Acenar</button>
+            <button type="button" class="chip-btn chip-alert" data-expr="alert_pulse">Alerta</button>
+          </div>
+
+          <div class="emotion-strip" role="group" aria-label="Emoções do mascote" id="emotion-strip">
+            <button type="button" class="dot-pill active" data-emotion="FELIZ">Feliz</button>
+            <button type="button" class="dot-pill" data-emotion="CURIOSO">Curioso</button>
+            <button type="button" class="dot-pill" data-emotion="EMPOLGADO">Empolgado</button>
+            <button type="button" class="dot-pill" data-emotion="CELEBRANDO">Celebrando</button>
+            <button type="button" class="dot-pill" data-emotion="PENSANDO">Pensando</button>
+            <button type="button" class="dot-pill" data-emotion="OUVINDO">Ouvindo</button>
+            <button type="button" class="dot-pill" data-emotion="SUSPEITO">Suspeito</button>
+            <button type="button" class="dot-pill" data-emotion="ALERTA">Alerta</button>
+            <button type="button" class="dot-pill" data-emotion="DORMINDO">Dormindo</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Grid de Recursos -->
+    <section class="section container" id="recursos">
+      <div class="section-head reveal">
+        <span class="eyebrow">Por que o Runs</span>
+        <h2>Proteção firme, experiência serena.</h2>
+        <p>Desenhado para desaparecer quando estás focado e agir no instante exato em que surge uma distração.</p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card glass-panel span-2 reveal">
+          <div class="card-icon blue">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <path d="m9 12 2 2 4-4"></path>
+            </svg>
+          </div>
+          <h3>Escudo DNS &amp; Navegador imediato</h3>
+          <p>Bloqueia domínios, links específicos e termos proibidos pesquisados no navegador logo na primeira tentativa, com VPN local offline-first e regras imutáveis.</p>
+        </article>
+
+        <article class="bento-card glass-panel reveal">
+          <div class="card-icon cyan">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="9" cy="11" r="1" fill="currentColor"></circle>
+              <circle cx="15" cy="11" r="1" fill="currentColor"></circle>
+              <path d="M9 15c1.2 1.2 4.8 1.2 6 0"></path>
+            </svg>
+          </div>
+          <h3>Overlay que não atrapalha</h3>
+          <p>O mascote flutuante some suavemente após inatividade para libertar os toques em outros apps e reaparece de imediato em alertas ou mensagens do Coach.</p>
+        </article>
+
+        <article class="bento-card glass-panel reveal">
+          <div class="card-icon indigo">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </div>
+          <h3>Modo Sono automático</h3>
+          <p>Ao chegar a tua hora de descansar, o Runs protege o ecrã e bloqueia apps não essenciais mantendo chamadas e emergências disponíveis.</p>
+        </article>
+
+        <article class="bento-card glass-panel span-2 reveal">
+          <div class="card-icon emerald">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+          </div>
+          <h3>Sincronização segura &amp; Atualizações na app</h3>
+          <p>Metas, hábitos e sessões de foco sincronizados em tempo real com isolamento por utilizador no Firebase. O atualizador interno valida pacote, versão e assinatura antes de instalar.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Coach IA 24h & API Externa -->
+    <section class="section container" id="coach-api">
+      <div class="api-card glass-panel reveal">
+        <div class="api-copy">
+          <span class="eyebrow">Coach IA 24h &amp; Extensível</span>
+          <h2>Liga o teu agente externo diretamente ao mascote.</h2>
+          <p>O Runs combina um servidor remoto <strong>MCP (apenas leitura)</strong> com uma <strong>API REST direta</strong> protegida por OAuth 2.1, permitindo que o teu agente IA acompanhe metas, mude o humor do mascote, mostre balões curtos ou dispare avisos em segundo plano — sempre respeitando as regras de segurança da tua conta.</p>
+          <div class="api-chips">
+            <span class="pill-tag">OAuth 2.1 + PKCE</span>
+            <span class="pill-tag">Escopo mcp:read</span>
+            <span class="pill-tag">Escopo agent:write</span>
+            <span class="pill-tag">Assistente Android</span>
+          </div>
+        </div>
+
+        <div class="api-endpoints" aria-label="Endpoints disponíveis na API do Runs">
+          <div class="endpoint-row">
+            <span class="method get">GET</span>
+            <code>/v1/agent/context</code>
+            <span class="ep-desc">Perfil, metas, hábitos e foco</span>
+          </div>
+          <div class="endpoint-row">
+            <span class="method post">POST</span>
+            <code>/v1/agent/mascot/mood</code>
+            <span class="ep-desc">Humor, piscar e sorrir</span>
+          </div>
+          <div class="endpoint-row">
+            <span class="method post">POST</span>
+            <code>/v1/agent/mascot/message</code>
+            <span class="ep-desc">Balão curto no overlay</span>
+          </div>
+          <div class="endpoint-row">
+            <span class="method post">POST</span>
+            <code>/v1/agent/mascot/alert</code>
+            <span class="ep-desc">Aviso ou bloqueio imediato</span>
+          </div>
+          <div class="endpoint-row">
+            <span class="method post">POST</span>
+            <code>/v1/agent/actions</code>
+            <span class="ep-desc">Foco, Sono, metas e regras</span>
+          </div>
+          <div class="endpoint-row">
+            <span class="method mcp">MCP</span>
+            <code>/mcp</code>
+            <span class="ep-desc">10 ferramentas de leitura</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Histórico Completo de Versões -->
+    <section class="section container" id="versoes">
+      <div class="section-head section-head-split reveal">
+        <div>
+          <span class="eyebrow">Lançamentos</span>
+          <h2>Histórico de versões</h2>
+          <p>Carregado automaticamente a partir de <strong>GitHub Releases</strong> com verificação de links HTTPS.</p>
+        </div>
+        <div class="releases-controls">
+          <div class="segmented" role="tablist" aria-label="Filtrar versões" id="release-filters">
+            <button type="button" class="seg-btn active" data-filter="all" role="tab" aria-selected="true">Todas</button>
+            <button type="button" class="seg-btn" data-filter="stable" role="tab" aria-selected="false">Estáveis</button>
+            <button type="button" class="seg-btn" data-filter="apk" role="tab" aria-selected="false">Com APK</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="refresh-releases-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>Atualizar</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="releases-container" class="releases-list" aria-live="polite">
+        <div class="state-card glass-panel">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>A carregar versões publicadas no GitHub...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Guia Rápido de Instalação -->
+    <section class="section container" id="instalar">
+      <div class="section-head reveal">
+        <span class="eyebrow">Como começar</span>
+        <h2>Instalação rápida no Android</h2>
+        <p>Quatro passos simples para instalar ou atualizar o Runs diretamente no teu telemóvel.</p>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card glass-panel reveal">
+          <span class="step-num tabular">01</span>
+          <h3>Descarrega o APK</h3>
+          <p>Toca em <strong>Baixar APK</strong> no topo da página ou escolhe uma versão específica no histórico acima.</p>
+        </div>
+        <div class="step-card glass-panel reveal">
+          <span class="step-num tabular">02</span>
+          <h3>Autoriza a instalação</h3>
+          <p>Quando o Android pedir, permite <em>Instalar apps desconhecidas</em> apenas para o teu navegador (ou para o Runs ao atualizar por dentro da app).</p>
+        </div>
+        <div class="step-card glass-panel reveal">
+          <span class="step-num tabular">03</span>
+          <h3>Atualiza sem perder dados</h3>
+          <p>Instala por cima da versão existente — as tuas regras, metas e histórico permanecem intactos quando o APK usa a mesma assinatura.</p>
+        </div>
+        <div class="step-card glass-panel reveal">
+          <span class="step-num tabular">04</span>
+          <h3>Ativa a proteção</h3>
+          <p>Liga a VPN DNS local, o Escudo de Navegador e, se quiseres, o mascote flutuante inteligente e o papel de Assistente de IA.</p>
+        </div>
+      </div>
+
+      <div class="compat-note glass-panel reveal">
+        <strong>Nota técnica para atualizações:</strong> o pacote Android oficial é <code>com.aistudio.runscompanion.kqzmpw</code>. Para atualizar uma instalação existente sem erro de conflito, cada nova release no GitHub deve usar a mesma chave de assinatura e um <code>versionCode</code> igual ou superior.
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <div class="footer-inner glass-panel">
+      <div class="footer-brand">
+        <img src="assets/runs-logo.jpg" alt="Logo do Runs" width="28" height="28" class="brand-logo" />
+        <div>
+          <strong>Runs</strong>
+          <span class="footer-sub">Companheiro de foco e proteção digital para Android.</span>
+        </div>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/kiyico846-sketch/runs" target="_blank" rel="noopener noreferrer">Repositório GitHub</a>
+        <a href="https://github.com/kiyico846-sketch/runs/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="#top">Voltar ao topo</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="mascot.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
