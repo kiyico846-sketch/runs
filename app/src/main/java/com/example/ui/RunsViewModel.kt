@@ -33,6 +33,7 @@ import com.example.update.ApkUpdateInstaller
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
+import com.example.update.UpdateInstallStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -328,6 +329,41 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.lastUpdateCheckMs.collect { ts ->
                 _uiState.update { it.copy(lastUpdateCheckMs = ts) }
+            }
+        }
+
+        viewModelScope.launch {
+            ApkUpdateInstaller.installStatus.collect { status ->
+                when (status) {
+                    UpdateInstallStatus.Succeeded -> {
+                        ApkUpdateInstaller.resetInstallStatus()
+                        _uiState.update {
+                            it.copy(
+                                downloadState = UpdateDownloadState.Idle,
+                                updateStatusMessage = "Atualização instalada com sucesso!"
+                            )
+                        }
+                        showToast("Atualização instalada com sucesso!")
+                    }
+                    UpdateInstallStatus.Cancelled -> {
+                        ApkUpdateInstaller.resetInstallStatus()
+                        _uiState.update {
+                            it.copy(updateStatusMessage = "Instalação cancelada. Toque em Instalar para tentar novamente.")
+                        }
+                        showToast("Instalação cancelada.")
+                    }
+                    is UpdateInstallStatus.Failed -> {
+                        ApkUpdateInstaller.resetInstallStatus()
+                        _uiState.update {
+                            it.copy(
+                                downloadState = UpdateDownloadState.Error(status.message),
+                                updateStatusMessage = status.message
+                            )
+                        }
+                        showToast(status.message)
+                    }
+                    else -> Unit
+                }
             }
         }
 
@@ -1028,7 +1064,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 currentVersionName = BuildConfig.VERSION_NAME,
                 currentVersionCode = BuildConfig.VERSION_CODE
             )
-            prefs.setLastUpdateCheckMs(System.currentTimeMillis())
+            // Só grava o carimbo de verificação quando a consulta teve resposta válida,
+            // evitando bloquear novas verificações automáticas por 6h após uma falha offline.
+            if (result !is UpdateCheckResult.Error) {
+                prefs.setLastUpdateCheckMs(System.currentTimeMillis())
+            }
 
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
@@ -1101,7 +1141,8 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         val info = state.availableUpdate
         if (info != null) {
             if (info.isDirectApk) {
-                startApkDownload(context, info)
+                val forceRedownload = state.downloadState is UpdateDownloadState.Error
+                startApkDownload(context, info, forceRedownload = forceRedownload)
             } else {
                 _uiState.update { it.copy(showUpdateDialog = false) }
                 openBrowserFallback(info.downloadUrl)
@@ -1116,17 +1157,23 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startApkDownload(context: Context, info: AppUpdateInfo) {
-        val cached = ApkUpdateInstaller.existingValidApk(context, info.versionName)
-        if (cached != null) {
-            _uiState.update {
-                it.copy(
-                    showUpdateDialog = false,
-                    downloadState = UpdateDownloadState.ReadyToInstall(info.versionName, cached.absolutePath)
-                )
+    fun startApkDownload(context: Context, info: AppUpdateInfo, forceRedownload: Boolean = false) {
+        if (!forceRedownload) {
+            val cached = ApkUpdateInstaller.existingValidApk(context, info.versionName)
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        showUpdateDialog = false,
+                        downloadState = UpdateDownloadState.ReadyToInstall(info.versionName, cached.absolutePath)
+                    )
+                }
+                installDownloadedApk(context, cached, info.versionName)
+                return
             }
-            installDownloadedApk(context, cached, info.versionName)
-            return
+        } else {
+            runCatching {
+                File(ApkUpdateInstaller.updatesCacheDir(context), AppUpdateChecker.sanitizedApkFileName(info.versionName)).delete()
+            }
         }
 
         downloadApkJob?.cancel()
@@ -1248,6 +1295,15 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 showToast("Arquivo não encontrado. Toque em Atualizar para baixar novamente.")
+            }
+            is ApkLaunchResult.Incompatible -> {
+                _uiState.update {
+                    it.copy(
+                        downloadState = UpdateDownloadState.Error(res.message),
+                        updateStatusMessage = res.message
+                    )
+                }
+                showToast(res.message)
             }
             is ApkLaunchResult.Failed -> {
                 _uiState.update {

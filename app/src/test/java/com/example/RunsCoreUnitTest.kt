@@ -142,7 +142,8 @@ class RunsCoreUnitTest {
             listOf(
                 "https://api.github.com/repos/kiyico846-sketch/runs/releases/latest",
                 "https://api.github.com/repos/kiyico846-sketch/runs/releases?per_page=10",
-                "https://raw.githubusercontent.com/kiyico846-sketch/runs/main/update.json"
+                "https://raw.githubusercontent.com/kiyico846-sketch/runs/main/update.json",
+                "https://raw.githubusercontent.com/kiyico846-sketch/runs/master/update.json"
             ),
             urls
         )
@@ -153,6 +154,15 @@ class RunsCoreUnitTest {
                 "tag_name": "v2.0.0-draft",
                 "draft": true,
                 "html_url": "https://github.com/kiyico846-sketch/runs/releases/tag/v2.0.0-draft"
+              },
+              {
+                "tag_name": "v1.3.0",
+                "draft": false,
+                "body": "Versão anterior",
+                "html_url": "https://github.com/kiyico846-sketch/runs/releases/tag/v1.3.0",
+                "assets": [
+                  {"name": "runs-old.apk", "browser_download_url": "https://github.com/kiyico846-sketch/runs/releases/download/v1.3.0/runs-old.apk"}
+                ]
               },
               {
                 "tag_name": "v1.4.0",
@@ -173,6 +183,17 @@ class RunsCoreUnitTest {
         assertEquals("1.4.0", parsed!!.versionName)
         assertTrue(parsed.isDirectApk)
         assertTrue(parsed.downloadUrl.endsWith("runs-release.apk"))
+
+        // Same versionCode with higher versionName still detects update
+        val sameCodeNewerName = com.example.update.AppUpdateInfo(
+            versionName = "1.2.0",
+            versionCode = 1,
+            notes = "",
+            downloadUrl = "https://example.com/runs.apk",
+            isGitHubRelease = false,
+            isDirectApk = true
+        )
+        assertTrue(AppUpdateChecker.isNewerVersion(sameCodeNewerName, "1.0", 1))
     }
 
     @Test

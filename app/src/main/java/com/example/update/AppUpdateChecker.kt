@@ -37,8 +37,9 @@ sealed class ApkDownloadResult {
 }
 
 /**
- * Verificador leve de atualizações via HTTPS JSON ou GitHub Releases API.
- * Nunca solicita REQUEST_INSTALL_PACKAGES: o link validado (https://) é aberto no navegador.
+ * Verificador de atualizações via GitHub Releases API ou JSON HTTPS.
+ * Avalia todos os canais candidatos em cascata e seleciona a versão mais recente válida
+ * (preferindo APK direto quando há empate de versão).
  */
 object AppUpdateChecker {
     private val httpClient: OkHttpClient by lazy {
@@ -78,10 +79,11 @@ object AppUpdateChecker {
     }
 
     /**
-     * Retorna os endpoints candidatos em cascata para atualizações zero-link:
+     * Endpoints candidatos em cascata para atualizações sem colar link:
      * 1) /releases/latest (GitHub Releases oficial)
      * 2) /releases?per_page=10 (inclui pré-releases / tags publicadas)
      * 3) raw.githubusercontent.com/<owner>/<repo>/main/update.json
+     * 4) raw.githubusercontent.com/<owner>/<repo>/master/update.json
      */
     fun resolveSourceUrls(rawInput: String): List<String> {
         val slug = resolveGitHubSlug(rawInput)
@@ -90,7 +92,8 @@ object AppUpdateChecker {
             return listOf(
                 "https://api.github.com/repos/$owner/$repo/releases/latest",
                 "https://api.github.com/repos/$owner/$repo/releases?per_page=10",
-                "https://raw.githubusercontent.com/$owner/$repo/main/update.json"
+                "https://raw.githubusercontent.com/$owner/$repo/main/update.json",
+                "https://raw.githubusercontent.com/$owner/$repo/master/update.json"
             )
         }
         val single = resolveSourceUrl(rawInput) ?: return emptyList()
@@ -98,7 +101,7 @@ object AppUpdateChecker {
     }
 
     /**
-     * Normaliza a entrada do usuário:
+     * Normaliza a entrada:
      * - "usuario/repositorio" -> API GitHub Releases latest
      * - "https://github.com/usuario/repositorio" -> API GitHub Releases latest
      * - "https://.../update.json" -> URL JSON HTTPS direta
@@ -185,9 +188,30 @@ object AppUpdateChecker {
         currentVersionCode: Int
     ): Boolean {
         if (remote.versionCode != null) {
-            return remote.versionCode > currentVersionCode
+            if (remote.versionCode > currentVersionCode) return true
+            if (remote.versionCode < currentVersionCode) return false
+            // Mesmo versionCode: cai para comparação semântica caso apenas versionName tenha mudado
         }
         return compareVersionStrings(remote.versionName, currentVersionName) > 0
+    }
+
+    /**
+     * Escolhe o melhor candidato entre duas versões publicadas:
+     * maior versionCode/versionName; em empate, prefere o que possui APK direto.
+     */
+    fun pickBestCandidate(current: AppUpdateInfo?, candidate: AppUpdateInfo): AppUpdateInfo {
+        if (current == null) return candidate
+        val cmp = if (candidate.versionCode != null && current.versionCode != null) {
+            candidate.versionCode.compareTo(current.versionCode)
+        } else {
+            compareVersionStrings(candidate.versionName, current.versionName)
+        }
+        return when {
+            cmp > 0 -> candidate
+            cmp < 0 -> current
+            candidate.isDirectApk && !current.isDirectApk -> candidate
+            else -> current
+        }
     }
 
     fun parseResponse(jsonText: String, sourceUrl: String): AppUpdateInfo? {
@@ -206,20 +230,20 @@ object AppUpdateChecker {
         return runCatching {
             val reader = JsonReader.of(Buffer().writeUtf8(jsonText.trim()))
             reader.isLenient = false
-            val candidates = mutableListOf<AppUpdateInfo>()
+            var best: AppUpdateInfo? = null
             reader.beginArray()
             while (reader.hasNext()) {
                 if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
                     val info = parseReleaseObject(reader, "https://api.github.com/repos/releases")
                     if (info != null) {
-                        candidates.add(info)
+                        best = pickBestCandidate(best, info)
                     }
                 } else {
                     reader.skipValue()
                 }
             }
             reader.endArray()
-            candidates.firstOrNull { it.isDirectApk } ?: candidates.firstOrNull()
+            best
         }.getOrNull()
     }
 
@@ -266,19 +290,21 @@ object AppUpdateChecker {
                             if (reader.peek() == JsonReader.Token.BEGIN_OBJECT) {
                                 var assetName = ""
                                 var assetUrl = ""
+                                var contentType = ""
                                 reader.beginObject()
                                 while (reader.hasNext()) {
                                     when (reader.nextName()) {
                                         "name" -> assetName = readStringOrEmpty(reader)
                                         "browser_download_url" -> assetUrl = readStringOrEmpty(reader)
+                                        "content_type" -> contentType = readStringOrEmpty(reader)
                                         else -> reader.skipValue()
                                     }
                                 }
                                 reader.endObject()
-                                if (apkAssetUrl.isEmpty() &&
-                                    assetName.endsWith(".apk", ignoreCase = true) &&
-                                    isSafeHttpsUrl(assetUrl)
-                                ) {
+                                val looksLikeApk = assetName.endsWith(".apk", ignoreCase = true) ||
+                                    contentType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+                                    isDirectApkUrl(assetUrl)
+                                if (apkAssetUrl.isEmpty() && looksLikeApk && isSafeHttpsUrl(assetUrl)) {
                                     apkAssetUrl = assetUrl
                                 }
                             } else {
@@ -304,8 +330,9 @@ object AppUpdateChecker {
             if (versionName.isBlank()) return null
             val notes = fields["body"].orEmpty().trim().take(800)
             val fallbackUrl = fields["html_url"].orEmpty().trim()
+            val hasApkAsset = isSafeHttpsUrl(apkAssetUrl)
             val downloadUrl = when {
-                isSafeHttpsUrl(apkAssetUrl) -> apkAssetUrl
+                hasApkAsset -> apkAssetUrl
                 isSafeHttpsUrl(fallbackUrl) -> fallbackUrl
                 else -> return null
             }
@@ -315,7 +342,7 @@ object AppUpdateChecker {
                 notes = notes,
                 downloadUrl = downloadUrl,
                 isGitHubRelease = true,
-                isDirectApk = isDirectApkUrl(downloadUrl)
+                isDirectApk = hasApkAsset || isDirectApkUrl(downloadUrl)
             )
         } else {
             val rawVersion = fields["versionName"].orEmpty().ifBlank { fields["version"].orEmpty() }
@@ -357,12 +384,19 @@ object AppUpdateChecker {
 
         var lastHttpCode: Int? = null
         var sawNetworkError = false
+        var bestRemote: AppUpdateInfo? = null
 
         for (candidateUrl in candidateUrls) {
+            val acceptHeader = if (candidateUrl.contains("api.github.com", ignoreCase = true)) {
+                "application/vnd.github+json"
+            } else {
+                "application/json, text/plain"
+            }
             val attempt = runCatching {
                 val request = Request.Builder()
                     .url(candidateUrl)
-                    .header("Accept", "application/vnd.github+json, application/json")
+                    .header("Accept", acceptHeader)
+                    .header("Cache-Control", "no-cache")
                     .header("User-Agent", "RunsAndroid/$currentVersionName")
                     .get()
                     .build()
@@ -384,10 +418,18 @@ object AppUpdateChecker {
             }
 
             val parsed = attempt.getOrNull() ?: continue
-            return@withContext if (isNewerVersion(parsed, currentVersionName, currentVersionCode)) {
-                UpdateCheckResult.UpdateAvailable(parsed)
+            bestRemote = pickBestCandidate(bestRemote, parsed)
+            // Já encontrámos uma versão mais nova com APK direto; não precisa consultar fallbacks extra.
+            if (bestRemote.isDirectApk && isNewerVersion(bestRemote, currentVersionName, currentVersionCode)) {
+                return@withContext UpdateCheckResult.UpdateAvailable(bestRemote)
+            }
+        }
+
+        if (bestRemote != null) {
+            return@withContext if (isNewerVersion(bestRemote, currentVersionName, currentVersionCode)) {
+                UpdateCheckResult.UpdateAvailable(bestRemote)
             } else {
-                UpdateCheckResult.UpToDate(currentVersionName, parsed.versionName)
+                UpdateCheckResult.UpToDate(currentVersionName, bestRemote.versionName)
             }
         }
 
@@ -428,7 +470,8 @@ object AppUpdateChecker {
 
         val request = Request.Builder()
             .url(url.trim())
-            .header("Accept", "application/vnd.android.package-archive, application/octet-stream")
+            .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+            .header("Cache-Control", "no-cache")
             .header("User-Agent", "RunsAndroid/$currentVersionName")
             .get()
             .build()
@@ -440,6 +483,10 @@ object AppUpdateChecker {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext ApkDownloadResult.Error("Falha ao baixar APK (HTTP ${response.code}).")
+                }
+                val contentType = response.header("Content-Type").orEmpty()
+                if (contentType.contains("text/html", ignoreCase = true)) {
+                    return@withContext ApkDownloadResult.Error("O link de atualização retornou uma página HTML em vez de um arquivo APK.")
                 }
                 val body = response.body
                     ?: return@withContext ApkDownloadResult.Error("Resposta vazia ao baixar o APK.")
