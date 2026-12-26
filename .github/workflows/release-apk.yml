@@ -103,6 +103,12 @@ jobs:
             echo "mode=debug" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Require production signing
+        if: steps.signing.outputs.mode != 'release'
+        run: |
+          echo "::error::Release signing is not configured. Set RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD before publishing a public APK."
+          exit 1
+
       - name: Build APK
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
