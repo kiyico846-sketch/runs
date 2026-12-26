@@ -1,0 +1,185 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validCreateTimestamps(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function validUpdateTimestamps(data) {
+      return data.createdAt == existing().createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'displayName', 'mascotName', 'dailyFocusGoalMinutes',
+        'mcpBridgeId', 'mcpAgentLink', 'sleepStartHour', 'sleepEndHour',
+        'sleepModeEnabled', 'strictProtectionLocked', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.displayName, 0, 80) &&
+      validStr(data.mascotName, 1, 40) &&
+      data.dailyFocusGoalMinutes is int &&
+      data.dailyFocusGoalMinutes >= 15 && data.dailyFocusGoalMinutes <= 240 &&
+      validStr(data.mcpBridgeId, 4, 64) &&
+      validStr(data.mcpAgentLink, 0, 240) &&
+      data.sleepStartHour is int && data.sleepStartHour >= 0 && data.sleepStartHour <= 23 &&
+      data.sleepEndHour is int && data.sleepEndHour >= 0 && data.sleepEndHour <= 23 &&
+      data.sleepModeEnabled is bool &&
+      data.strictProtectionLocked is bool;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'title', 'description', 'frequency', 'completed', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.title, 1, 120) &&
+      validStr(data.description, 0, 240) &&
+      (data.frequency == 'diaria' || data.frequency == 'semanal') &&
+      data.completed is bool;
+    }
+
+    function isValidHabit(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'title', 'cadence', 'currentStreak', 'bestStreak',
+        'lastCompletedEpochDay', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.title, 1, 120) &&
+      (data.cadence == 'diario' || data.cadence == 'semanal') &&
+      data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
+      data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 100000 &&
+      data.lastCompletedEpochDay is int && data.lastCompletedEpochDay >= -1;
+    }
+
+    function isValidRestriction(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'kind', 'target', 'category', 'source',
+        'enabled', 'dailyLimitMinutes', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      (data.kind == 'domain' || data.kind == 'keyword' || data.kind == 'app_limit') &&
+      validStr(data.target, 1, 180) &&
+      validStr(data.category, 1, 40) &&
+      validStr(data.source, 1, 30) &&
+      data.enabled is bool &&
+      data.dailyLimitMinutes is int &&
+      data.dailyLimitMinutes >= 0 && data.dailyLimitMinutes <= 1440;
+    }
+
+    function isValidSchedule(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'title', 'startHour', 'startMinute',
+        'endHour', 'endMinute', 'mode', 'enabled', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.title, 1, 100) &&
+      data.startHour is int && data.startHour >= 0 && data.startHour <= 23 &&
+      data.startMinute is int && data.startMinute >= 0 && data.startMinute <= 59 &&
+      data.endHour is int && data.endHour >= 0 && data.endHour <= 23 &&
+      data.endMinute is int && data.endMinute >= 0 && data.endMinute <= 59 &&
+      (data.mode == 'sono' || data.mode == 'foco') &&
+      data.enabled is bool;
+    }
+
+    function isValidMcpMessage(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'sender', 'content', 'sourceAgent', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      (data.sender == 'user' || data.sender == 'coach' || data.sender == 'system') &&
+      validStr(data.content, 1, 2000) &&
+      validStr(data.sourceAgent, 0, 80);
+    }
+
+    function isValidCoachCommand(data, userId) {
+      return data.keys().hasOnly([
+        'userId', 'actionType', 'actionTitle', 'payloadJson',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.userId == userId &&
+      validStr(data.actionType, 1, 40) &&
+      validStr(data.actionTitle, 1, 140) &&
+      validStr(data.payloadJson, 0, 2000) &&
+      (data.status == 'PENDENTE' || data.status == 'EXECUTADO' || data.status == 'RECUSADO');
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUserProfile(incoming(), userId) && validCreateTimestamps(incoming());
+      allow update: if isOwner(userId) && isValidUserProfile(incoming(), userId) && validUpdateTimestamps(incoming());
+      allow delete: if false;
+
+      match /goals/{goalId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidGoal(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) && isValidGoal(incoming(), userId) && validUpdateTimestamps(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /habits/{habitId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidHabit(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) && isValidHabit(incoming(), userId) && validUpdateTimestamps(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /restrictions/{restrictionId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRestriction(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidRestriction(incoming(), userId) &&
+                         validUpdateTimestamps(incoming()) &&
+                         incoming().kind == existing().kind &&
+                         incoming().target == existing().target &&
+                         incoming().source == existing().source;
+        // Lista de restrições é imutável: nenhum item adicionado pode ser apagado
+        allow delete: if false;
+      }
+
+      match /schedules/{scheduleId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSchedule(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) && isValidSchedule(incoming(), userId) && validUpdateTimestamps(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /mcp_messages/{messageId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidMcpMessage(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update, delete: if false;
+      }
+
+      match /coach_commands/{commandId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCoachCommand(incoming(), userId) && validCreateTimestamps(incoming());
+        allow update: if isOwner(userId) && isValidCoachCommand(incoming(), userId) && validUpdateTimestamps(incoming());
+        allow delete: if false;
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 package com.example.guardian
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -37,6 +38,34 @@ object UsageStatsHelper {
             )
         }
         return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /**
+     * Identifica o pacote atualmente em primeiro plano usando eventos reais do UsageStatsManager.
+     */
+    fun getForegroundPackageName(context: Context): String? {
+        if (!hasUsageAccess(context)) return null
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val endMs = System.currentTimeMillis()
+        val startMs = endMs - 120_000L
+        val events = runCatching { usm.queryEvents(startMs, endMs) }.getOrNull() ?: return null
+        val event = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTime = 0L
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isForeground = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            if (isForeground && event.timeStamp >= latestTime && !event.packageName.isNullOrBlank()) {
+                latestTime = event.timeStamp
+                latestPkg = event.packageName
+            }
+        }
+        return latestPkg
     }
 
     fun getTodayUsageByPackage(context: Context): Map<String, Int> {

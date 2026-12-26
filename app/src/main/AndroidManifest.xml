@@ -47,6 +47,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".guardian.SleepShieldActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".guardian.RunsVpnService"
             android:exported="false"
@@ -58,6 +65,15 @@
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
+        </service>
+
+        <service
+            android:name=".guardian.RunsCoachBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="coach_mcp_24h_and_sleep_protection" />
         </service>
 
         <service

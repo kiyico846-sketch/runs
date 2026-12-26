@@ -818,4 +818,40 @@ object RunsSymbols {
             lineTo(18.4f, 13.2f)
         }
     }
+
+    val MoonSleep = symbol("RunsMoonSleep") {
+        strokePath(it) {
+            moveTo(18.6f, 14.4f)
+            arcTo(7.4f, 7.4f, 0f, true, true, 9.6f, 5.4f)
+            arcTo(5.8f, 5.8f, 0f, false, false, 18.6f, 14.4f)
+        }
+    }
+
+    val CopyClipboard = symbol("RunsCopyClipboard") {
+        strokePath(it) {
+            moveTo(9f, 8.2f); lineTo(18.2f, 8.2f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 19.8f, 9.8f)
+            lineTo(19.8f, 19f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 18.2f, 20.6f)
+            lineTo(9f, 20.6f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 7.4f, 19f)
+            lineTo(7.4f, 9.8f)
+            arcTo(1.6f, 1.6f, 0f, false, true, 9f, 8.2f)
+            moveTo(15.2f, 5.4f); lineTo(6.2f, 5.4f)
+            arcTo(1.6f, 1.6f, 0f, false, false, 4.6f, 7f)
+            lineTo(4.6f, 15.8f)
+        }
+    }
+
+    val SignOutExit = symbol("RunsSignOutExit") {
+        strokePath(it) {
+            moveTo(10.6f, 4.6f); lineTo(6.6f, 4.6f)
+            arcTo(1.8f, 1.8f, 0f, false, false, 4.8f, 6.4f)
+            lineTo(4.8f, 17.6f)
+            arcTo(1.8f, 1.8f, 0f, false, false, 6.6f, 19.4f)
+            lineTo(10.6f, 19.4f)
+            moveTo(15.4f, 8.4f); lineTo(19.2f, 12f); lineTo(15.4f, 15.6f)
+            moveTo(9.4f, 12f); lineTo(19f, 12f)
+        }
+    }
 }

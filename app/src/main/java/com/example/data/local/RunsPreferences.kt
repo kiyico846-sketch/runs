@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
 
 enum class ThemeMode(val labelPt: String) {
     SYSTEM("Sistema"),
@@ -42,6 +43,11 @@ class RunsPreferences(private val context: Context) {
         val FOCUS_DURATION_MIN = intPreferencesKey("focus_duration_min")
         val FOCUS_LABEL = stringPreferencesKey("focus_label")
         val MCP_TOKEN = stringPreferencesKey("mcp_token")
+        val MCP_BRIDGE_ID = stringPreferencesKey("mcp_bridge_id")
+        val MCP_BRIDGE_SECRET = stringPreferencesKey("mcp_bridge_secret")
+        val MCP_SERVER_24H_ENABLED = booleanPreferencesKey("mcp_server_24h_enabled")
+        val SLEEP_SCREEN_LOCK_ENABLED = booleanPreferencesKey("sleep_screen_lock_enabled")
+        val LAST_SLEEP_LOCK_WINDOW = stringPreferencesKey("last_sleep_lock_window")
         val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
         val OVERLAY_SIZE_DP = intPreferencesKey("overlay_size_dp")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -70,6 +76,10 @@ class RunsPreferences(private val context: Context) {
     val focusDurationMin: Flow<Int> = context.runsDataStore.data.map { it[Keys.FOCUS_DURATION_MIN] ?: 25 }
     val focusLabel: Flow<String> = context.runsDataStore.data.map { it[Keys.FOCUS_LABEL] ?: "Foco profundo" }
     val mcpToken: Flow<String> = context.runsDataStore.data.map { it[Keys.MCP_TOKEN] ?: "" }
+    val mcpBridgeId: Flow<String> = context.runsDataStore.data.map { it[Keys.MCP_BRIDGE_ID] ?: "" }
+    val mcpBridgeSecret: Flow<String> = context.runsDataStore.data.map { it[Keys.MCP_BRIDGE_SECRET] ?: "" }
+    val mcpServer24hEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.MCP_SERVER_24H_ENABLED] ?: true }
+    val sleepScreenLockEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.SLEEP_SCREEN_LOCK_ENABLED] ?: true }
     val overlayEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.OVERLAY_ENABLED] ?: false }
     val overlaySizeDp: Flow<Int> = context.runsDataStore.data.map { it[Keys.OVERLAY_SIZE_DP] ?: 68 }
     val onboardingCompleted: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
@@ -184,6 +194,51 @@ class RunsPreferences(private val context: Context) {
         return context.runsDataStore.data.first()[Keys.MCP_TOKEN] ?: ""
     }
 
+    suspend fun ensureMcpBridgeCredentials(preferredBridgeId: String? = null): Pair<String, String> {
+        val current = context.runsDataStore.data.first()
+        val existingId = current[Keys.MCP_BRIDGE_ID].orEmpty()
+        val existingSecret = current[Keys.MCP_BRIDGE_SECRET].orEmpty()
+        val finalId = preferredBridgeId?.takeIf { it.isNotBlank() } ?: existingId.ifBlank { randomToken("runs-", 10) }
+        val finalSecret = existingSecret.ifBlank { randomToken("rk_", 28) }
+        if (finalId != existingId || finalSecret != existingSecret) {
+            context.runsDataStore.edit {
+                it[Keys.MCP_BRIDGE_ID] = finalId
+                it[Keys.MCP_BRIDGE_SECRET] = finalSecret
+            }
+        }
+        return finalId to finalSecret
+    }
+
+    suspend fun regenerateMcpBridgeSecret(): String {
+        val next = randomToken("rk_", 28)
+        context.runsDataStore.edit { it[Keys.MCP_BRIDGE_SECRET] = next }
+        return next
+    }
+
+    suspend fun setMcpServer24hEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.MCP_SERVER_24H_ENABLED] = enabled }
+    }
+
+    suspend fun isMcpServer24hEnabledSnapshot(): Boolean {
+        return context.runsDataStore.data.first()[Keys.MCP_SERVER_24H_ENABLED] ?: true
+    }
+
+    suspend fun setSleepScreenLockEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.SLEEP_SCREEN_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun isSleepScreenLockEnabledSnapshot(): Boolean {
+        return context.runsDataStore.data.first()[Keys.SLEEP_SCREEN_LOCK_ENABLED] ?: true
+    }
+
+    suspend fun getLastSleepLockWindow(): String {
+        return context.runsDataStore.data.first()[Keys.LAST_SLEEP_LOCK_WINDOW] ?: ""
+    }
+
+    suspend fun setLastSleepLockWindow(key: String) {
+        context.runsDataStore.edit { it[Keys.LAST_SLEEP_LOCK_WINDOW] = key }
+    }
+
     suspend fun setOverlayConfig(enabled: Boolean, sizeDp: Int? = null) {
         context.runsDataStore.edit {
             it[Keys.OVERLAY_ENABLED] = enabled
@@ -208,7 +263,8 @@ class RunsPreferences(private val context: Context) {
             overlayEnabled = p[Keys.OVERLAY_ENABLED] ?: false,
             overlaySizeDp = (p[Keys.OVERLAY_SIZE_DP] ?: 68).coerceIn(52, 96),
             bootNotifyEnabled = p[Keys.BOOT_NOTIFY_ENABLED] ?: true,
-            notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true
+            notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            mcpServer24hEnabled = p[Keys.MCP_SERVER_24H_ENABLED] ?: true
         )
     }
 
@@ -249,6 +305,14 @@ class RunsPreferences(private val context: Context) {
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.runsDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
+
+    private fun randomToken(prefix: String, length: Int): String {
+        val alphabet = "abcdefghijkmnopqrstuvwxyz23456789"
+        val rng = SecureRandom()
+        val sb = StringBuilder(prefix)
+        repeat(length) { sb.append(alphabet[rng.nextInt(alphabet.length)]) }
+        return sb.toString()
+    }
 }
 
 data class BootRestorePrefs(
@@ -258,6 +322,6 @@ data class BootRestorePrefs(
     val overlayEnabled: Boolean,
     val overlaySizeDp: Int,
     val bootNotifyEnabled: Boolean,
-    val notificationsEnabled: Boolean
+    val notificationsEnabled: Boolean,
+    val mcpServer24hEnabled: Boolean = true
 )
-

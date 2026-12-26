@@ -42,6 +42,7 @@ import com.example.data.local.ThemeMode
 import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
 import com.example.ui.components.CoachChatSheet
+import com.example.ui.components.HardenedChallengeDialog
 import com.example.ui.components.LiquidGlassCapsuleBar
 import com.example.ui.components.NavCapsuleItem
 import com.example.ui.components.PinVerifyDialog
@@ -57,6 +58,7 @@ import com.example.ui.screens.ProgressScreen
 import com.example.ui.screens.ProtectionScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.google.firebase.auth.FirebaseUser
 
 private enum class RunsRoute(
     val route: String,
@@ -72,7 +74,11 @@ private enum class RunsRoute(
 }
 
 @Composable
-fun RunsApp(viewModel: RunsViewModel) {
+fun RunsApp(
+    viewModel: RunsViewModel,
+    currentUser: FirebaseUser? = null,
+    onSignOut: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -94,6 +100,18 @@ fun RunsApp(viewModel: RunsViewModel) {
     var habitsCreateTrigger by remember { mutableIntStateOf(0) }
     var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var pendingHardenedAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null) {
+            viewModel.onUserAuthenticated(
+                context = context,
+                uid = currentUser.uid,
+                displayName = currentUser.displayName,
+                email = currentUser.email
+            )
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -155,9 +173,15 @@ fun RunsApp(viewModel: RunsViewModel) {
         if (state.hasPin) pendingPinAction = title to action else action()
     }
 
+    fun guardCriticalDisable(title: String, action: () -> Unit) {
+        guardWithPin(title) {
+            pendingHardenedAction = title to action
+        }
+    }
+
     fun requestToggleVpn() {
         if (state.isVpnActive) {
-            guardWithPin("Confirmar pausa da VPN") { viewModel.stopVpn(context) }
+            guardCriticalDisable("Pausar proteção VPN") { viewModel.stopVpn(context) }
         } else {
             val prepareIntent = VpnService.prepare(context)
             if (prepareIntent != null) vpnPermissionLauncher.launch(prepareIntent)
@@ -222,7 +246,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                 )
             }
         } else {
-            guardWithPin("Gerenciar Admin do dispositivo") {
+            guardCriticalDisable("Gerenciar Admin do dispositivo") {
                 val opened = RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
                 if (!opened) {
                     viewModel.postToast("Não foi possível abrir a tela de Admin do dispositivo.")
@@ -416,23 +440,14 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             onAddDomain = { d, c -> viewModel.addDomain(context, d, c) },
                                             onToggleDomain = { d ->
                                                 if (d.source == "sistema" && d.category == "adulto" && d.isEnabled) {
-                                                    guardWithPin("Desativar regra de proteção") { viewModel.toggleDomain(context, d) }
+                                                    guardCriticalDisable("Desativar regra de proteção") { viewModel.toggleDomain(context, d) }
                                                 } else {
                                                     viewModel.toggleDomain(context, d)
                                                 }
                                             },
-                                            onDeleteDomain = { d ->
-                                                if (d.source == "sistema") {
-                                                    guardWithPin("Remover regra do sistema") { viewModel.deleteDomain(context, d) }
-                                                } else {
-                                                    viewModel.deleteDomain(context, d)
-                                                }
-                                            },
                                             onAddKeyword = { k -> viewModel.addKeyword(context, k) },
                                             onToggleKeyword = { k -> viewModel.toggleKeyword(context, k) },
-                                            onDeleteKeyword = { k -> viewModel.deleteKeyword(context, k) },
                                             onSaveAppLimit = viewModel::saveAppLimit,
-                                            onDeleteAppLimit = viewModel::deleteAppLimit,
                                             onAddSchedule = viewModel::addSchedule,
                                             onToggleSchedule = viewModel::toggleSchedule,
                                             onDeleteSchedule = viewModel::deleteSchedule,
@@ -473,7 +488,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             onToggleOverlay = { enabled ->
                                                 when {
                                                     enabled && !state.permissions.hasOverlayPermission -> openOverlaySettings()
-                                                    !enabled -> guardWithPin("Desativar mascote flutuante") {
+                                                    !enabled -> guardCriticalDisable("Desativar mascote flutuante") {
                                                         viewModel.setOverlayEnabled(context, false)
                                                     }
                                                     else -> viewModel.setOverlayEnabled(context, true)
@@ -482,7 +497,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             onOverlaySizeChange = { dp -> viewModel.setOverlaySize(context, dp) },
                                             onToggleAutoStartBoot = { enabled ->
                                                 if (!enabled) {
-                                                    guardWithPin("Desativar início após reinício") {
+                                                    guardCriticalDisable("Desativar início após reinício") {
                                                         viewModel.setAutoStartOnBoot(false)
                                                     }
                                                 } else {
@@ -491,7 +506,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             },
                                             onToggleRestoreOverlayBoot = { enabled ->
                                                 if (!enabled) {
-                                                    guardWithPin("Desativar mascote ao reiniciar") {
+                                                    guardCriticalDisable("Desativar mascote ao reiniciar") {
                                                         viewModel.setRestoreOverlayOnBoot(false)
                                                     }
                                                 } else {
@@ -500,7 +515,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             },
                                             onToggleBootNotify = { enabled ->
                                                 if (!enabled) {
-                                                    guardWithPin("Desativar aviso de retomada") {
+                                                    guardCriticalDisable("Desativar aviso de retomada") {
                                                         viewModel.setBootNotifyEnabled(false)
                                                     }
                                                 } else {
@@ -510,7 +525,7 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             onToggleNotifications = viewModel::setNotificationsEnabled,
                                             onRequestSetPin = { showSetPinDialog = true },
                                             onRequestRemovePin = {
-                                                guardWithPin("Remover PIN de proteção") { viewModel.removePin() }
+                                                guardCriticalDisable("Remover PIN de proteção") { viewModel.removePin() }
                                             },
                                             onConnectMcp = viewModel::connectMcpServer,
                                             onDisconnectMcp = viewModel::disconnectAndRevokeMcp,
@@ -523,7 +538,59 @@ fun RunsApp(viewModel: RunsViewModel) {
                                             onOpenVpnSettings = ::openVpnSettings,
                                             onOpenBatterySettings = ::openBatterySettings,
                                             onRequestDeviceAdmin = ::requestDeviceAdmin,
-                                            onSaveUpdateSource = viewModel::saveUpdateSourceUrl,
+                                            onToggleMcpServer24h = { enabled ->
+                                                if (!enabled) {
+                                                    guardCriticalDisable("Desativar Coach 24h em 2º plano") {
+                                                        viewModel.setMcpServer24hEnabled(context, false)
+                                                    }
+                                                } else {
+                                                    viewModel.setMcpServer24hEnabled(context, true)
+                                                }
+                                            },
+                                            onCopyMcpEndpoint = {
+                                                viewModel.copyToClipboard(
+                                                    context = context,
+                                                    label = "Endpoint MCP Runs",
+                                                    text = state.mcpEndpointUrl,
+                                                    feedback = "Endpoint MCP copiado."
+                                                )
+                                            },
+                                            onCopyMcpSecret = {
+                                                viewModel.copyToClipboard(
+                                                    context = context,
+                                                    label = "Chave MCP Runs",
+                                                    text = state.mcpBridgeSecret,
+                                                    feedback = "Chave do agente copiada."
+                                                )
+                                            },
+                                            onCopyMcpAgentLink = {
+                                                viewModel.copyToClipboard(
+                                                    context = context,
+                                                    label = "Link MCP Runs",
+                                                    text = state.mcpBridgeLink,
+                                                    feedback = "Link MCP copiado para instalar no agente."
+                                                )
+                                            },
+                                            onCopyMcpJsonConfig = {
+                                                viewModel.copyToClipboard(
+                                                    context = context,
+                                                    label = "Configuração JSON MCP",
+                                                    text = state.mcpJsonConfig,
+                                                    feedback = "Configuração JSON MCP copiada."
+                                                )
+                                            },
+                                            onRotateMcpSecret = { viewModel.rotateMcpBridgeSecret(context) },
+                                            onToggleSleepScreenLock = { enabled ->
+                                                if (!enabled) {
+                                                    guardCriticalDisable("Desativar bloqueio no Modo Sono") {
+                                                        viewModel.setSleepScreenLockEnabled(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setSleepScreenLockEnabled(true)
+                                                }
+                                            },
+                                            onTriggerBedtimeLockNow = { viewModel.triggerBedtimeLockNow(context) },
+                                            onSignOut = onSignOut,
                                             onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                                             onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                             onTriggerOneTapUpdate = {
@@ -580,6 +647,16 @@ fun RunsApp(viewModel: RunsViewModel) {
                         messages = state.coachMessages,
                         isBusy = state.isMcpBusy,
                         mascotName = state.mascotName,
+                        mcpBridgeLink = state.mcpBridgeLink,
+                        mcpService24hRunning = state.mcpService24hRunning,
+                        onCopyMcpLink = {
+                            viewModel.copyToClipboard(
+                                context = context,
+                                label = "Link MCP Runs",
+                                text = state.mcpBridgeLink,
+                                feedback = "Link MCP copiado para instalar no agente."
+                            )
+                        },
                         onSendMessage = viewModel::sendMessageToCoach,
                         onSyncContext = viewModel::syncContextToCoach,
                         onDismiss = { showCoachSheet = false }
@@ -620,6 +697,17 @@ fun RunsApp(viewModel: RunsViewModel) {
                             action()
                         },
                         onDismiss = { pendingPinAction = null }
+                    )
+                }
+
+                pendingHardenedAction?.let { (title, action) ->
+                    HardenedChallengeDialog(
+                        actionTitle = title,
+                        onCompleted = {
+                            pendingHardenedAction = null
+                            action()
+                        },
+                        onDismiss = { pendingHardenedAction = null }
                     )
                 }
             }

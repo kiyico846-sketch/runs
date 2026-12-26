@@ -91,7 +91,7 @@ fun HomeScreen(
         colors = listOf(
             RunsTheme.colors.heroTop,
             RunsTheme.colors.heroMid,
-            if (isDark) Color(0xFF000000) else Color(0xFF4FB6FF)
+            if (isDark) Color(0xFF080B11) else Color(0xFF4FB6FF)
         )
     )
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -302,11 +302,11 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = (-16).dp)
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .offset(y = (-18).dp)
+                    .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .background(MaterialTheme.colorScheme.background)
                     .padding(horizontal = 16.dp)
-                    .padding(top = 14.dp),
+                    .padding(top = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 val dlState = state.downloadState
@@ -491,9 +491,10 @@ fun HomeScreen(
                             label = "${state.mascotEmotion.labelPt} · ${state.mascotEmotion.shapeLabelPt}",
                             dotColor = state.mascotEmotion.ringColor
                         )
+                        val mcpOnline = state.coachConnection.status == "CONECTADO" || state.mcpService24hRunning
                         StatusPill(
-                            label = if (state.coachConnection.status == "CONECTADO") "MCP online" else "Local",
-                            dotColor = if (state.coachConnection.status == "CONECTADO") RunsTheme.colors.coach else RunsTheme.colors.textTertiary
+                            label = if (mcpOnline) "MCP 24h" else "Local",
+                            dotColor = if (mcpOnline) RunsTheme.colors.coach else RunsTheme.colors.textTertiary
                         )
                     }
 

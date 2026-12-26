@@ -78,7 +78,7 @@ fun ProgressScreen(
         colors = listOf(
             RunsTheme.colors.heroTop,
             RunsTheme.colors.heroMid,
-            if (isDark) Color(0xFF000000) else Color(0xFF7BC8FF)
+            if (isDark) Color(0xFF080B11) else Color(0xFF7BC8FF)
         )
     )
 

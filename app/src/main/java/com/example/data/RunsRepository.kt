@@ -1,13 +1,17 @@
 package com.example.data
 
+import com.example.data.cloud.CloudSyncBundle
+import com.example.data.cloud.RunsCloudRepository
 import com.example.data.local.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.util.Calendar
 
 class RunsRepository(
     private val db: RunsDatabase,
-    private val prefs: RunsPreferences
+    private val prefs: RunsPreferences,
+    private val cloud: RunsCloudRepository? = null
 ) {
     private val protectionDao = db.protectionDao()
     private val disciplineDao = db.disciplineDao()
@@ -56,7 +60,7 @@ class RunsRepository(
         RunsDatabase.seedDefaults(db)
     }
 
-    // Regras de domínio & palavras-chave
+    // Regras de domínio & palavras-chave (Lista estritamente imutável após adição)
     suspend fun getActiveRules(): Pair<List<String>, List<String>> {
         return protectionDao.getActiveDomainStrings() to protectionDao.getActiveKeywordStrings()
     }
@@ -67,33 +71,70 @@ class RunsRepository(
         protectionDao.insertDomain(
             BlockedDomainEntity(domain = clean, category = category, source = "usuario", isEnabled = true)
         )
-        logEvent("RULE_UPDATED", clean, "Domínio adicionado ($category)")
+        logEvent("RULE_UPDATED", clean, "Domínio adicionado permanentemente ($category)")
+        cloud?.upsertRestriction(
+            kind = "domain",
+            target = clean,
+            category = category,
+            source = "usuario",
+            enabled = true
+        )
         return true
     }
 
     suspend fun toggleDomain(entity: BlockedDomainEntity) {
-        protectionDao.updateDomain(entity.copy(isEnabled = !entity.isEnabled, updatedAt = System.currentTimeMillis()))
+        val nextEnabled = !entity.isEnabled
+        protectionDao.updateDomain(entity.copy(isEnabled = nextEnabled, updatedAt = System.currentTimeMillis()))
+        cloud?.upsertRestriction(
+            kind = "domain",
+            target = entity.domain,
+            category = entity.category,
+            source = entity.source,
+            enabled = nextEnabled
+        )
     }
 
-    suspend fun deleteDomain(entity: BlockedDomainEntity) {
-        protectionDao.deleteDomain(entity)
-        logEvent("RULE_REMOVED", entity.domain, "Domínio removido da lista")
+    /**
+     * Lista de restrições é imutável: nenhum item pode ser apagado após adicionado.
+     */
+    suspend fun deleteDomain(entity: BlockedDomainEntity): Boolean {
+        logEvent("RULE_DELETE_BLOCKED", entity.domain, "Remoção bloqueada: lista de restrição imutável")
+        return false
     }
 
     suspend fun addKeyword(rawKeyword: String): Boolean {
         val clean = rawKeyword.trim().lowercase()
         if (clean.length < 3) return false
         protectionDao.insertKeyword(BlockedKeywordEntity(keyword = clean, isEnabled = true))
-        logEvent("RULE_UPDATED", clean, "Palavra-chave adicionada")
+        logEvent("RULE_UPDATED", clean, "Palavra-chave adicionada permanentemente")
+        cloud?.upsertRestriction(
+            kind = "keyword",
+            target = clean,
+            category = "palavra",
+            source = "usuario",
+            enabled = true
+        )
         return true
     }
 
     suspend fun toggleKeyword(entity: BlockedKeywordEntity) {
-        protectionDao.updateKeyword(entity.copy(isEnabled = !entity.isEnabled, updatedAt = System.currentTimeMillis()))
+        val nextEnabled = !entity.isEnabled
+        protectionDao.updateKeyword(entity.copy(isEnabled = nextEnabled, updatedAt = System.currentTimeMillis()))
+        cloud?.upsertRestriction(
+            kind = "keyword",
+            target = entity.keyword,
+            category = "palavra",
+            source = "usuario",
+            enabled = nextEnabled
+        )
     }
 
-    suspend fun deleteKeyword(entity: BlockedKeywordEntity) {
-        protectionDao.deleteKeyword(entity)
+    /**
+     * Lista de restrições é imutável: nenhuma palavra-chave pode ser apagada.
+     */
+    suspend fun deleteKeyword(entity: BlockedKeywordEntity): Boolean {
+        logEvent("RULE_DELETE_BLOCKED", entity.keyword, "Remoção bloqueada: lista de restrição imutável")
+        return false
     }
 
     suspend fun recordDomainBlocked(domain: String, detail: String = "Bloqueado pela VPN DNS local") {
@@ -102,23 +143,35 @@ class RunsRepository(
         recordMascotEvent("APP_BLOCKED", "SUSPEITO", "Bloqueei $domain para proteger seu foco.")
     }
 
-    // Limites de Apps
+    // Limites de Apps (também protegidos contra exclusão)
     suspend fun saveAppLimit(packageName: String, label: String, minutes: Int, blockWhenExceeded: Boolean = true) {
+        val clamped = minutes.coerceIn(5, 720)
         protectionDao.upsertAppLimit(
             AppLimitEntity(
                 packageName = packageName,
                 appLabel = label,
-                dailyLimitMinutes = minutes.coerceIn(5, 720),
+                dailyLimitMinutes = clamped,
                 isEnabled = true,
                 blockWhenExceeded = blockWhenExceeded,
                 updatedAt = System.currentTimeMillis()
             )
         )
+        cloud?.upsertRestriction(
+            kind = "app_limit",
+            target = packageName,
+            category = label.take(40),
+            source = "usuario",
+            enabled = true,
+            dailyLimitMinutes = clamped
+        )
     }
 
-    suspend fun deleteAppLimit(limit: AppLimitEntity) {
-        protectionDao.deleteAppLimit(limit)
+    suspend fun deleteAppLimit(limit: AppLimitEntity): Boolean {
+        logEvent("RULE_DELETE_BLOCKED", limit.appLabel, "Limite de app não pode ser apagado da lista")
+        return false
     }
+
+    suspend fun getAppLimitsSnapshot(): List<AppLimitEntity> = protectionDao.observeAppLimits().first()
 
     // Agendas
     suspend fun saveSchedule(schedule: ScreenScheduleEntity) {
@@ -127,25 +180,51 @@ class RunsRepository(
         } else {
             protectionDao.updateSchedule(schedule.copy(updatedAt = System.currentTimeMillis()))
         }
+        cloud?.upsertSchedule(
+            title = schedule.title,
+            startHour = schedule.startHour,
+            startMinute = schedule.startMinute,
+            endHour = schedule.endHour,
+            endMinute = schedule.endMinute,
+            mode = schedule.mode,
+            enabled = schedule.isEnabled
+        )
     }
 
     suspend fun toggleSchedule(schedule: ScreenScheduleEntity) {
-        protectionDao.updateSchedule(schedule.copy(isEnabled = !schedule.isEnabled, updatedAt = System.currentTimeMillis()))
+        val next = !schedule.isEnabled
+        protectionDao.updateSchedule(schedule.copy(isEnabled = next, updatedAt = System.currentTimeMillis()))
+        cloud?.upsertSchedule(
+            title = schedule.title,
+            startHour = schedule.startHour,
+            startMinute = schedule.startMinute,
+            endHour = schedule.endHour,
+            endMinute = schedule.endMinute,
+            mode = schedule.mode,
+            enabled = next
+        )
     }
 
     suspend fun deleteSchedule(schedule: ScreenScheduleEntity) {
         protectionDao.deleteSchedule(schedule)
+        cloud?.deleteSchedule(schedule.title, schedule.mode)
     }
+
+    suspend fun getActiveSchedulesSnapshot(): List<ScreenScheduleEntity> = protectionDao.getActiveSchedules()
 
     suspend fun upsertBedtimeSchedule(startHour: Int, startMinute: Int, endHour: Int, endMinute: Int, enabled: Boolean) {
         val existing = protectionDao.getBedtimeSchedule()
+        val sH = startHour.coerceIn(0, 23)
+        val sM = startMinute.coerceIn(0, 59)
+        val eH = endHour.coerceIn(0, 23)
+        val eM = endMinute.coerceIn(0, 59)
         if (existing != null) {
             protectionDao.updateSchedule(
                 existing.copy(
-                    startHour = startHour.coerceIn(0, 23),
-                    startMinute = startMinute.coerceIn(0, 59),
-                    endHour = endHour.coerceIn(0, 23),
-                    endMinute = endMinute.coerceIn(0, 59),
+                    startHour = sH,
+                    startMinute = sM,
+                    endHour = eH,
+                    endMinute = eM,
                     isEnabled = enabled,
                     updatedAt = System.currentTimeMillis()
                 )
@@ -154,15 +233,24 @@ class RunsRepository(
             protectionDao.insertSchedule(
                 ScreenScheduleEntity(
                     title = "Horário de Dormir",
-                    startHour = startHour.coerceIn(0, 23),
-                    startMinute = startMinute.coerceIn(0, 59),
-                    endHour = endHour.coerceIn(0, 23),
-                    endMinute = endMinute.coerceIn(0, 59),
+                    startHour = sH,
+                    startMinute = sM,
+                    endHour = eH,
+                    endMinute = eM,
                     mode = "sono",
                     isEnabled = enabled
                 )
             )
         }
+        cloud?.upsertSchedule(
+            title = existing?.title ?: "Horário de Dormir",
+            startHour = sH,
+            startMinute = sM,
+            endHour = eH,
+            endMinute = eM,
+            mode = "sono",
+            enabled = enabled
+        )
     }
 
     // Eventos
@@ -182,9 +270,13 @@ class RunsRepository(
 
     // Metas & Hábitos
     suspend fun addGoal(title: String, description: String, frequency: String): Long {
-        return disciplineDao.insertGoal(
-            GoalEntity(title = title.trim(), description = description.trim(), frequency = frequency)
+        val cleanTitle = title.trim()
+        val cleanDesc = description.trim()
+        val id = disciplineDao.insertGoal(
+            GoalEntity(title = cleanTitle, description = cleanDesc, frequency = frequency)
         )
+        cloud?.upsertGoal(cleanTitle, cleanDesc, frequency, completed = false)
+        return id
     }
 
     suspend fun toggleGoalComplete(goal: GoalEntity): Boolean {
@@ -197,6 +289,7 @@ class RunsRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        cloud?.upsertGoal(goal.title, goal.description, goal.frequency, completed = nowCompleted)
         if (nowCompleted) {
             logEvent("GOAL_COMPLETED", goal.title, "Meta ${goal.frequency} concluída")
             unlockAchievement("FIRST_GOAL")
@@ -207,18 +300,21 @@ class RunsRepository(
 
     suspend fun deleteGoal(goal: GoalEntity) {
         disciplineDao.deleteGoal(goal)
+        cloud?.deleteGoal(goal.title, goal.frequency)
     }
 
     suspend fun addHabit(title: String, category: String, targetPerWeek: Int): Long {
-        return disciplineDao.insertHabit(
-            HabitEntity(title = title.trim(), category = category, targetPerWeek = targetPerWeek.coerceIn(1, 7))
+        val cleanTitle = title.trim()
+        val id = disciplineDao.insertHabit(
+            HabitEntity(title = cleanTitle, category = category, targetPerWeek = targetPerWeek.coerceIn(1, 7))
         )
+        cloud?.upsertHabit(cleanTitle, "diario", 0, 0, -1L)
+        return id
     }
 
     suspend fun checkInHabit(habit: HabitEntity): HabitEntity {
         val todayEpochDay = currentEpochDay()
         if (habit.lastCompletedEpochDay == todayEpochDay) {
-            // Desfazer check-in de hoje
             val newStreak = (habit.currentStreak - 1).coerceAtLeast(0)
             val updated = habit.copy(
                 currentStreak = newStreak,
@@ -226,6 +322,7 @@ class RunsRepository(
                 updatedAt = System.currentTimeMillis()
             )
             disciplineDao.updateHabit(updated)
+            cloud?.upsertHabit(habit.title, "diario", newStreak, habit.bestStreak, -1L)
             return updated
         }
         val wasYesterday = habit.lastCompletedEpochDay == todayEpochDay - 1
@@ -238,6 +335,7 @@ class RunsRepository(
             updatedAt = System.currentTimeMillis()
         )
         disciplineDao.updateHabit(updated)
+        cloud?.upsertHabit(habit.title, "diario", newStreak, newBest, todayEpochDay)
         logEvent("HABIT_COMPLETED", habit.title, "Sequência atual: $newStreak dia(s)")
         if (newStreak >= 3) unlockAchievement("STREAK_3")
         if (newStreak >= 7) unlockAchievement("STREAK_7")
@@ -253,6 +351,7 @@ class RunsRepository(
 
     suspend fun deleteHabit(habit: HabitEntity) {
         disciplineDao.deleteHabit(habit)
+        cloud?.deleteHabit(habit.title)
     }
 
     suspend fun getGoalsSnapshot(): List<GoalEntity> = disciplineDao.getGoalsSnapshot()
@@ -296,6 +395,7 @@ class RunsRepository(
         mascotCoachDao.insertCoachMessage(
             CoachMessageEntity(sender = sender, content = content, emotionHint = emotionHint)
         )
+        cloud?.addMcpMessage(sender = sender, content = content, sourceAgent = "Runs")
     }
 
     suspend fun clearCoachMessages() = mascotCoachDao.clearCoachMessages()
@@ -325,6 +425,151 @@ class RunsRepository(
 
     suspend fun clearAuditLogs() = mascotCoachDao.clearAuditLogs()
 
+    // Sincronização bidirecional Room <-> Firestore após login
+    suspend fun syncWithCloudOnLogin(uid: String, fallbackDisplayName: String?) {
+        val remote = cloud ?: return
+        ensureSeeded()
+        val (bridgeId, _) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId(uid))
+        val agentLink = "runs://mcp/$bridgeId"
+
+        val bundle: CloudSyncBundle? = remote.getAllUserCloudState().getOrNull()
+        if (bundle != null) {
+            val remoteProfile = bundle.profile
+            if (remoteProfile != null) {
+                if (remoteProfile.displayName.isNotBlank()) prefs.setUserName(remoteProfile.displayName)
+                if (remoteProfile.mascotName.isNotBlank()) {
+                    prefs.setMascotName(remoteProfile.mascotName)
+                    updateMascotName(remoteProfile.mascotName)
+                }
+                prefs.setDailyFocusGoalMinutes(remoteProfile.dailyFocusGoalMinutes)
+                if (remoteProfile.mcpBridgeId.isNotBlank()) {
+                    prefs.ensureMcpBridgeCredentials(remoteProfile.mcpBridgeId)
+                }
+                if (remoteProfile.sleepModeEnabled) {
+                    upsertBedtimeSchedule(remoteProfile.sleepStartHour, 0, remoteProfile.sleepEndHour, 0, true)
+                }
+            } else {
+                val localName = prefs.userName.first().ifBlank { fallbackDisplayName.orEmpty() }
+                if (localName.isNotBlank()) prefs.setUserName(localName)
+                val localMascot = prefs.mascotName.first()
+                val localGoal = prefs.dailyFocusGoalMinutes.first()
+                val bedtime = protectionDao.getBedtimeSchedule()
+                remote.upsertUserProfile(
+                    displayName = localName,
+                    mascotName = localMascot,
+                    dailyFocusGoalMinutes = localGoal,
+                    mcpBridgeId = bridgeId,
+                    mcpAgentLink = agentLink,
+                    sleepStartHour = bedtime?.startHour ?: 23,
+                    sleepEndHour = bedtime?.endHour ?: 7,
+                    sleepModeEnabled = bedtime?.isEnabled ?: false,
+                    strictProtectionLocked = true
+                )
+            }
+
+            // Mescla restrições da nuvem -> Room (append-only)
+            val localDomains = protectionDao.observeDomains().first().associateBy { it.domain.lowercase() }
+            bundle.restrictions.filter { it.kind == "domain" }.forEach { res ->
+                if (!localDomains.containsKey(res.target.lowercase())) {
+                    protectionDao.insertDomain(
+                        BlockedDomainEntity(
+                            domain = res.target.lowercase(),
+                            category = res.category,
+                            source = res.source,
+                            isEnabled = res.enabled
+                        )
+                    )
+                }
+            }
+            val localKeywords = protectionDao.observeKeywords().first().associateBy { it.keyword.lowercase() }
+            bundle.restrictions.filter { it.kind == "keyword" }.forEach { res ->
+                if (!localKeywords.containsKey(res.target.lowercase())) {
+                    protectionDao.insertKeyword(
+                        BlockedKeywordEntity(keyword = res.target.lowercase(), isEnabled = res.enabled)
+                    )
+                }
+            }
+            val localLimits = protectionDao.observeAppLimits().first().associateBy { it.packageName }
+            bundle.restrictions.filter { it.kind == "app_limit" }.forEach { res ->
+                if (!localLimits.containsKey(res.target) && res.dailyLimitMinutes > 0) {
+                    protectionDao.upsertAppLimit(
+                        AppLimitEntity(
+                            packageName = res.target,
+                            appLabel = res.category,
+                            dailyLimitMinutes = res.dailyLimitMinutes,
+                            isEnabled = res.enabled
+                        )
+                    )
+                }
+            }
+
+            // Mescla metas da nuvem -> Room
+            val localGoals = disciplineDao.getGoalsSnapshot().associateBy { "${it.frequency}_${it.title.lowercase()}" }
+            bundle.goals.forEach { g ->
+                if (!localGoals.containsKey("${g.frequency}_${g.title.lowercase()}")) {
+                    disciplineDao.insertGoal(
+                        GoalEntity(
+                            title = g.title,
+                            description = g.description,
+                            frequency = g.frequency,
+                            isCompleted = g.completed
+                        )
+                    )
+                }
+            }
+
+            // Mescla hábitos da nuvem -> Room
+            val localHabits = disciplineDao.getHabitsSnapshot().associateBy { it.title.lowercase() }
+            bundle.habits.forEach { h ->
+                if (!localHabits.containsKey(h.title.lowercase())) {
+                    disciplineDao.insertHabit(
+                        HabitEntity(
+                            title = h.title,
+                            currentStreak = h.currentStreak,
+                            bestStreak = h.bestStreak,
+                            lastCompletedEpochDay = if (h.lastCompletedEpochDay >= 0L) h.lastCompletedEpochDay else null
+                        )
+                    )
+                }
+            }
+
+            // Envia itens locais do usuário ainda ausentes na nuvem
+            localDomains.values.filter { it.source == "usuario" }.forEach { d ->
+                remote.upsertRestriction("domain", d.domain, d.category, d.source, d.isEnabled)
+            }
+            localKeywords.values.forEach { k ->
+                remote.upsertRestriction("keyword", k.keyword, "palavra", "usuario", k.isEnabled)
+            }
+            localGoals.values.forEach { g ->
+                remote.upsertGoal(g.title, g.description, g.frequency, g.isCompleted)
+            }
+            localHabits.values.forEach { h ->
+                remote.upsertHabit(h.title, "diario", h.currentStreak, h.bestStreak, h.lastCompletedEpochDay)
+            }
+        }
+    }
+
+    suspend fun syncProfileToCloud(
+        displayName: String,
+        mascotName: String,
+        dailyFocusGoalMinutes: Int
+    ) {
+        val remote = cloud ?: return
+        val (bridgeId, _) = prefs.ensureMcpBridgeCredentials()
+        val bedtime = protectionDao.getBedtimeSchedule()
+        remote.upsertUserProfile(
+            displayName = displayName,
+            mascotName = mascotName,
+            dailyFocusGoalMinutes = dailyFocusGoalMinutes,
+            mcpBridgeId = bridgeId,
+            mcpAgentLink = "runs://mcp/$bridgeId",
+            sleepStartHour = bedtime?.startHour ?: 23,
+            sleepEndHour = bedtime?.endHour ?: 7,
+            sleepModeEnabled = bedtime?.isEnabled ?: false,
+            strictProtectionLocked = true
+        )
+    }
+
     companion object {
         fun normalizeDomain(input: String): String {
             return input.trim().lowercase()
@@ -350,6 +595,26 @@ class RunsRepository(
                 val msPerDay = 86_400_000L
                 val offset = cal.timeZone.getOffset(cal.timeInMillis)
                 (cal.timeInMillis + offset) / msPerDay
+            }
+        }
+
+        fun findActiveSleepSchedule(
+            schedules: List<ScreenScheduleEntity>,
+            cal: Calendar = Calendar.getInstance()
+        ): ScreenScheduleEntity? {
+            val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            return schedules.firstOrNull { sch ->
+                if (!sch.isEnabled || sch.mode != "sono") return@firstOrNull false
+                val startMin = sch.startHour * 60 + sch.startMinute
+                val endMin = sch.endHour * 60 + sch.endMinute
+                if (startMin == endMin) {
+                    false
+                } else if (startMin < endMin) {
+                    nowMin in startMin until endMin
+                } else {
+                    // Janela que atravessa a meia-noite (ex.: 23:00 -> 07:00)
+                    nowMin >= startMin || nowMin < endMin
+                }
             }
         }
     }

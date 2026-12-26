@@ -60,7 +60,15 @@ fun SettingsScreen(
     onOpenVpnSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestDeviceAdmin: () -> Unit,
-    onSaveUpdateSource: (String) -> Unit,
+    onToggleMcpServer24h: (Boolean) -> Unit,
+    onCopyMcpEndpoint: () -> Unit,
+    onCopyMcpSecret: () -> Unit,
+    onCopyMcpAgentLink: () -> Unit,
+    onCopyMcpJsonConfig: () -> Unit,
+    onRotateMcpSecret: () -> Unit,
+    onToggleSleepScreenLock: (Boolean) -> Unit,
+    onTriggerBedtimeLockNow: () -> Unit,
+    onSignOut: () -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onTriggerOneTapUpdate: () -> Unit,
@@ -78,15 +86,14 @@ fun SettingsScreen(
     var mcpToken by remember { mutableStateOf("") }
     var editUserName by remember(state.userName) { mutableStateOf(state.userName) }
     var editMascotName by remember(state.mascotName) { mutableStateOf(state.mascotName) }
-    var editUpdateSource by remember(state.updateSourceUrl) { mutableStateOf(state.updateSourceUrl) }
 
     // Seções recolhíveis para manter Ajustes minimalista e arejado estilo iOS
     var showProfileEditor by remember { mutableStateOf(false) }
     var showMascotPicker by remember { mutableStateOf(false) }
+    var showMcpBridge24h by remember { mutableStateOf(true) }
     var showMcpConfig by remember { mutableStateOf(false) }
     var showMcpPermissions by remember { mutableStateOf(false) }
     var showAuditLogs by remember { mutableStateOf(false) }
-    var showUpdateConfig by remember { mutableStateOf(false) }
 
     LaunchedEffect(expandPersistenceTrigger) {
         if (expandPersistenceTrigger > 0) {
@@ -96,7 +103,6 @@ fun SettingsScreen(
 
     LaunchedEffect(state.openUpdateConfigTrigger) {
         if (state.openUpdateConfigTrigger > 0) {
-            showUpdateConfig = true
             listState.animateScrollToItem(5)
         }
     }
@@ -264,6 +270,34 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        InsetDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Conta sincronizada", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = state.accountEmail.ifBlank { "Conectada ao Cloud Firestore" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onSignOut()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("settings_sign_out_button")
+                            ) {
+                                Icon(RunsSymbols.SignOutExit, contentDescription = null, modifier = Modifier.size(16.dp), tint = RunsTheme.colors.danger)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sair", color = RunsTheme.colors.danger)
+                            }
+                        }
                     }
                 }
             }
@@ -357,13 +391,123 @@ fun SettingsScreen(
             }
         }
 
-        // Coach MCP (Recolhível para reduzir poluição visual)
+        // Coach MCP (Link 24h para agente externo + Servidor remoto opcional)
         item {
             InsetGroupedSection(
                 title = "Inteligência MCP",
+                footer = "O serviço 24h em segundo plano mantém o servidor MCP local e a escuta na nuvem ativos para seu agente de IA agir como coach.",
                 modifier = Modifier.runsStaggeredEntrance(2)
             ) {
                 val mcpConnected = state.coachConnection.status == "CONECTADO"
+                SettingToggleRow(
+                    icon = RunsSymbols.SyncWaves,
+                    badgeColor = if (state.mcpService24hRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
+                    title = "Coach 24h em segundo plano",
+                    subtitle = if (state.mcpService24hRunning) "Ativo 24h · pronto para agente externo" else "Serviço em segundo plano pausado",
+                    checked = state.mcpServer24hEnabled,
+                    onCheckedChange = onToggleMcpServer24h,
+                    switchTestTag = "settings_mcp_24h_switch"
+                )
+                InsetDivider()
+                CollapsibleHeaderRow(
+                    icon = RunsSymbols.CopyClipboard,
+                    badgeColor = RunsTheme.colors.coach,
+                    title = "Link MCP & Chave do Agente",
+                    subtitle = if (state.mcpEndpointUrl.isNotBlank()) state.mcpEndpointUrl else "Link pronto para instalar no agente",
+                    expanded = showMcpBridge24h,
+                    onClick = { showMcpBridge24h = !showMcpBridge24h },
+                    trailingBadge = if (state.mcpService24hRunning) "24h" else "Off",
+                    trailingBadgeColor = if (state.mcpService24hRunning) RunsTheme.colors.success else RunsTheme.colors.textTertiary
+                )
+                AnimatedVisibility(visible = showMcpBridge24h) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Endpoint MCP HTTP", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
+                                Text(
+                                    text = state.mcpEndpointUrl.ifBlank { "http://127.0.0.1:8765/mcp" },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Link direto do agente", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
+                                Text(
+                                    text = state.mcpBridgeLink.ifBlank { "Gerando link..." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    haptics.confirm()
+                                    onCopyMcpAgentLink()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("copy_mcp_link_button")
+                            ) {
+                                Text("Copiar Link MCP")
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    onCopyMcpJsonConfig()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("copy_mcp_json_button")
+                            ) {
+                                Text("Copiar JSON")
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onCopyMcpEndpoint()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Copiar Endpoint")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onCopyMcpSecret()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Copiar Chave")
+                            }
+                        }
+
+                        TextButton(
+                            onClick = {
+                                haptics.confirm()
+                                onRotateMcpSecret()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Girar chave de autenticação do agente")
+                        }
+                    }
+                }
+                InsetDivider()
                 CollapsibleHeaderRow(
                     icon = RunsSymbols.LinkRings,
                     badgeColor = if (mcpConnected) RunsTheme.colors.success else RunsTheme.colors.coach,
@@ -536,15 +680,39 @@ fun SettingsScreen(
         // Persistência após reinício & Anti-desinstalação
         item {
             InsetGroupedSection(
-                title = "Reinício & Anti-desinstalação",
-                footer = "O Admin do Android impede a desinstalação direta até ser desativado manualmente. Em celulares comuns, nenhum app consegue impedir 100% a remoção sem modo corporativo Device Owner.",
+                title = "Reinício & Proteção Crítica",
+                footer = "Desativar funções críticas exige digitar 15 frases aleatórias longas sem colar texto. O Modo Sono bloqueia a tela e restringe apps no horário de dormir.",
                 modifier = Modifier.runsStaggeredEntrance(3)
             ) {
+                SettingToggleRow(
+                    icon = RunsSymbols.MoonSleep,
+                    badgeColor = RunsTheme.colors.coach,
+                    title = "Bloquear tela no Modo Sono",
+                    subtitle = if (state.permissions.isDeviceAdminActive) {
+                        "Bloqueia o celular ao iniciar o sono e libera só apps essenciais."
+                    } else {
+                        "Ative o Admin abaixo para bloquear a tela automaticamente ao dormir."
+                    },
+                    checked = state.sleepScreenLockEnabled,
+                    onCheckedChange = onToggleSleepScreenLock,
+                    switchTestTag = "settings_sleep_lock_switch"
+                )
+                InsetDivider()
+                PermissionActionRow(
+                    icon = RunsSymbols.LockArch,
+                    badgeColor = RunsTheme.colors.warning,
+                    title = "Testar bloqueio de tela do Modo Sono",
+                    granted = state.permissions.isDeviceAdminActive,
+                    actionText = "Bloquear",
+                    onClick = onTriggerBedtimeLockNow,
+                    neutralBadge = true
+                )
+                InsetDivider()
                 SettingToggleRow(
                     icon = RunsSymbols.BootArc,
                     badgeColor = RunsTheme.colors.success,
                     title = "Reativar ao ligar o celular",
-                    subtitle = "Retoma a VPN DNS após reinício ou atualização.",
+                    subtitle = "Retoma VPN DNS e Coach 24h após reinício.",
                     checked = state.autoStartOnBoot,
                     onCheckedChange = onToggleAutoStartBoot,
                     switchTestTag = "settings_autostart_boot_switch"
@@ -650,11 +818,11 @@ fun SettingsScreen(
             }
         }
 
-        // Atualizações do aplicativo
+        // Atualizações do aplicativo (somente botão Atualizar app, sem exibir URL do repositório)
         item {
             InsetGroupedSection(
                 title = "Atualizações do app",
-                footer = "Novas versões em APK são baixadas dentro do app via GitHub Releases e abrem o instalador oficial do Android.",
+                footer = "Novas versões em APK são baixadas diretamente dentro do app e abrem o instalador oficial do Android.",
                 modifier = Modifier.runsStaggeredEntrance(4)
             ) {
                 val dlState = state.downloadState
@@ -775,85 +943,6 @@ fun SettingsScreen(
                                         .clip(RoundedCornerShape(999.dp))
                                 )
                             }
-                        }
-                    }
-                }
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.CloudArrowDown,
-                    badgeColor = RunsTheme.colors.coach,
-                    title = "Origem das atualizações",
-                    subtitle = when {
-                        state.updateSourceUrl.isNotBlank() -> state.updateSourceUrl
-                        state.defaultUpdateRepo.isNotBlank() -> "Padrão do projeto: ${state.defaultUpdateRepo}"
-                        else -> "Não configurada — toque para informar GitHub"
-                    },
-                    expanded = showUpdateConfig,
-                    onClick = { showUpdateConfig = !showUpdateConfig }
-                )
-                AnimatedVisibility(visible = showUpdateConfig) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Informe usuario/repositorio do GitHub Releases ou uma URL HTTPS JSON com {versionName, versionCode?, notes, downloadUrl}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = editUpdateSource,
-                            onValueChange = { if (it.length <= 240) editUpdateSource = it },
-                            label = { Text("GitHub ou URL JSON HTTPS") },
-                            placeholder = { Text("usuario/runs-app ou https://.../update.json") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_update_source_input")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    haptics.confirm()
-                                    onSaveUpdateSource(editUpdateSource)
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("settings_save_update_source_button")
-                            ) { Text("Salvar fonte") }
-                            if (state.updateSourceUrl.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        editUpdateSource = ""
-                                        onSaveUpdateSource("")
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.height(48.dp)
-                                ) { Text("Limpar") }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Verificar ao abrir o app",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AppleSwitch(
-                                checked = state.autoCheckUpdates,
-                                onCheckedChange = onToggleAutoCheckUpdates
-                            )
                         }
                     }
                 }

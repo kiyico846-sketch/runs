@@ -1,15 +1,19 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.RunsApplication
+import com.example.data.cloud.RunsCloudRepository
 import com.example.data.local.*
 import com.example.guardian.InstalledAppInfo
 import com.example.guardian.PinSecurityManager
+import com.example.guardian.RunsCoachBackgroundService
 import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
 import com.example.guardian.RunsVpnService
@@ -17,6 +21,7 @@ import com.example.guardian.UsageStatsHelper
 import com.example.mascot.FloatingMascotOverlayService
 import com.example.mascot.MascotEmotion
 import com.example.mascot.MascotStateMachine
+import com.example.mcp.LocalMcpHttpServer
 import com.example.mcp.McpResult
 import com.example.update.ApkDownloadResult
 import com.example.update.ApkLaunchResult
@@ -120,6 +125,15 @@ data class RunsUiState(
     val auditLogs: List<McpAuditLogEntity> = emptyList(),
     val mcpTokenConfigured: Boolean = false,
     val isMcpBusy: Boolean = false,
+    val accountEmail: String = "",
+    val mcpEndpointUrl: String = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
+    val mcpBridgeId: String = "",
+    val mcpBridgeSecret: String = "",
+    val mcpBridgeLink: String = "",
+    val mcpJsonConfig: String = "",
+    val mcpServer24hEnabled: Boolean = true,
+    val mcpService24hRunning: Boolean = false,
+    val sleepScreenLockEnabled: Boolean = true,
     val permissions: SystemPermissionsState = SystemPermissionsState(),
     val blockedTodayCount: Int = 0,
     val focusMinutesToday: Int = 0,
@@ -153,9 +167,13 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     private var downloadApkJob: Job? = null
     private var activeDownloadCall: Call? = null
     private var autoUpdateChecked = false
+    private var lastSyncedUid: String? = null
 
     init {
-        viewModelScope.launch(Dispatchers.IO) { repo.ensureSeeded() }
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.ensureSeeded()
+            prefs.ensureMcpBridgeCredentials()
+        }
         observeAllSources()
         refreshSystemState()
         startFocusTicker()
@@ -420,6 +438,36 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             prefs.mcpToken.collect { token -> _uiState.update { it.copy(mcpTokenConfigured = token.isNotBlank()) } }
         }
         viewModelScope.launch {
+            combine(
+                prefs.mcpBridgeId,
+                prefs.mcpBridgeSecret,
+                prefs.mcpServer24hEnabled,
+                RunsCoachBackgroundService.isRunning,
+                prefs.sleepScreenLockEnabled
+            ) { id, secret, enabled24h, running24h, sleepLock ->
+                McpSleepTuple(id, secret, enabled24h, running24h, sleepLock)
+            }.collect { tuple ->
+                val link = if (tuple.bridgeId.isNotBlank() && tuple.secret.isNotBlank()) {
+                    LocalMcpHttpServer.buildAgentLinkUri(tuple.bridgeId, tuple.secret)
+                } else ""
+                val jsonCfg = if (tuple.bridgeId.isNotBlank() && tuple.secret.isNotBlank()) {
+                    LocalMcpHttpServer.buildAgentJsonConfig(tuple.bridgeId, tuple.secret)
+                } else ""
+                _uiState.update {
+                    it.copy(
+                        mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
+                        mcpBridgeId = tuple.bridgeId,
+                        mcpBridgeSecret = tuple.secret,
+                        mcpBridgeLink = link,
+                        mcpJsonConfig = jsonCfg,
+                        mcpServer24hEnabled = tuple.mcp24hEnabled,
+                        mcpService24hRunning = tuple.mcp24hRunning,
+                        sleepScreenLockEnabled = tuple.sleepLockEnabled
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             _isMcpBusy.collect { busy -> _uiState.update { it.copy(isMcpBusy = busy) } }
         }
         viewModelScope.launch {
@@ -489,6 +537,93 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = msg
     }
 
+    fun onUserAuthenticated(
+        context: Context,
+        uid: String,
+        displayName: String?,
+        email: String?
+    ) {
+        _uiState.update { it.copy(accountEmail = email.orEmpty()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val (bridgeId, secret) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId(uid))
+            _uiState.update {
+                it.copy(
+                    mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
+                    mcpBridgeId = bridgeId,
+                    mcpBridgeSecret = secret,
+                    mcpBridgeLink = LocalMcpHttpServer.buildAgentLinkUri(bridgeId, secret),
+                    mcpJsonConfig = LocalMcpHttpServer.buildAgentJsonConfig(bridgeId, secret)
+                )
+            }
+            if (lastSyncedUid != uid) {
+                lastSyncedUid = uid
+                repo.syncWithCloudOnLogin(uid, displayName)
+            }
+            if (prefs.isMcpServer24hEnabledSnapshot()) {
+                RunsCoachBackgroundService.start(context.applicationContext)
+            }
+        }
+    }
+
+    fun copyToClipboard(context: Context, label: String, text: String, feedback: String) {
+        if (text.isBlank()) {
+            showToast("Credenciais ainda estão sendo preparadas.")
+            return
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        showToast(feedback)
+    }
+
+    fun setMcpServer24hEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setMcpServer24hEnabled(enabled)
+            if (enabled) {
+                RunsCoachBackgroundService.start(context.applicationContext)
+                showToast("Coach 24h em segundo plano ativado.")
+            } else {
+                RunsCoachBackgroundService.stop(context.applicationContext)
+                showToast("Coach 24h em segundo plano pausado.")
+            }
+        }
+    }
+
+    fun rotateMcpBridgeSecret(context: Context) {
+        viewModelScope.launch {
+            prefs.regenerateMcpBridgeSecret()
+            if (prefs.isMcpServer24hEnabledSnapshot()) {
+                RunsCoachBackgroundService.refresh(context.applicationContext)
+            }
+            showToast("Chave MCP renovada. Copie o novo link para seu agente.")
+        }
+    }
+
+    fun setSleepScreenLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setSleepScreenLockEnabled(enabled)
+            repo.syncProfileToCloud(
+                displayName = _uiState.value.userName,
+                mascotName = _uiState.value.mascotName,
+                dailyFocusGoalMinutes = _uiState.value.dailyFocusGoalMinutes
+            )
+            showToast(
+                if (enabled) "Bloqueio de tela automático no Modo Sono ativado."
+                else "Bloqueio de tela automático no Modo Sono desativado."
+            )
+        }
+    }
+
+    fun triggerBedtimeLockNow(context: Context) {
+        if (RunsDeviceAdminReceiver.isActive(context)) {
+            val locked = RunsDeviceAdminReceiver.lockDeviceScreenNow(context)
+            if (!locked) {
+                showToast("Não foi possível bloquear a tela neste momento.")
+            }
+        } else {
+            showToast("Ative o Admin do dispositivo abaixo para bloquear a tela automaticamente.")
+        }
+    }
+
     // ---- Tema, Onboarding & Mascote ----
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefs.setThemeMode(mode) }
@@ -501,6 +636,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun updateUserName(name: String) {
         viewModelScope.launch {
             prefs.setUserName(name)
+            repo.syncProfileToCloud(
+                displayName = name.trim().take(40),
+                mascotName = _uiState.value.mascotName,
+                dailyFocusGoalMinutes = _uiState.value.dailyFocusGoalMinutes
+            )
             showToast("Nome atualizado.")
         }
     }
@@ -510,6 +650,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setMascotName(clean)
             repo.updateMascotName(clean)
+            repo.syncProfileToCloud(
+                displayName = _uiState.value.userName,
+                mascotName = clean,
+                dailyFocusGoalMinutes = _uiState.value.dailyFocusGoalMinutes
+            )
             showToast("Companheiro renomeado para $clean.")
         }
     }
@@ -517,6 +662,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDailyFocusGoalMinutes(minutes: Int) {
         viewModelScope.launch {
             prefs.setDailyFocusGoalMinutes(minutes)
+            repo.syncProfileToCloud(
+                displayName = _uiState.value.userName,
+                mascotName = _uiState.value.mascotName,
+                dailyFocusGoalMinutes = minutes
+            )
         }
     }
 
@@ -543,6 +693,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             )
             repo.updateMascotName(cleanMascot)
             repo.upsertBedtimeSchedule(bedtimeStartHour, 0, bedtimeEndHour, 0, enableBedtime)
+            repo.syncProfileToCloud(
+                displayName = cleanUser,
+                mascotName = cleanMascot,
+                dailyFocusGoalMinutes = dailyFocusGoalMinutes
+            )
 
             if (createDailyFocusGoal) {
                 val goalTitle = "Focar $dailyFocusGoalMinutes min hoje"
@@ -733,13 +888,8 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         val source = _uiState.value.effectiveUpdateSource.trim()
         if (source.isBlank()) {
             if (manual) {
-                val msg = "Informe o repositório GitHub (usuario/repositorio) para atualizar."
-                _uiState.update {
-                    it.copy(
-                        updateStatusMessage = msg,
-                        openUpdateConfigTrigger = it.openUpdateConfigTrigger + 1
-                    )
-                }
+                val msg = "Fonte de atualização indisponível."
+                _uiState.update { it.copy(updateStatusMessage = msg) }
                 showToast(msg)
             }
             return
@@ -747,7 +897,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isCheckingUpdate) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingUpdate = true, updateStatusMessage = "Verificando versão no GitHub...") }
+            _uiState.update { it.copy(isCheckingUpdate = true, updateStatusMessage = "Verificando versão mais recente...") }
             val result = AppUpdateChecker.checkForUpdate(
                 rawSource = source,
                 currentVersionName = BuildConfig.VERSION_NAME,
@@ -1032,8 +1182,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDomain(context: Context, domain: BlockedDomainEntity) {
         viewModelScope.launch {
             repo.deleteDomain(domain)
-            RunsVpnService.reloadRules(context)
-            showToast("Domínio removido.")
+            showToast("Lista de restrição é permanente e não pode ser apagada.")
         }
     }
 
@@ -1059,7 +1208,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteKeyword(context: Context, keyword: BlockedKeywordEntity) {
         viewModelScope.launch {
             repo.deleteKeyword(keyword)
-            RunsVpnService.reloadRules(context)
+            showToast("Lista de restrição é permanente e não pode ser apagada.")
         }
     }
 
@@ -1071,7 +1220,10 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteAppLimit(limit: AppLimitEntity) {
-        viewModelScope.launch { repo.deleteAppLimit(limit) }
+        viewModelScope.launch {
+            repo.deleteAppLimit(limit)
+            showToast("Lista de restrição é permanente e não pode ser apagada.")
+        }
     }
 
     fun addSchedule(title: String, startHour: Int, startMin: Int, endHour: Int, endMin: Int, mode: String) {
@@ -1394,6 +1546,13 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class McpSleepTuple(
+        val bridgeId: String,
+        val secret: String,
+        val mcp24hEnabled: Boolean,
+        val mcp24hRunning: Boolean,
+        val sleepLockEnabled: Boolean
+    )
     private data class PersistenceUpdateTuple(
         val restoreOverlayOnBoot: Boolean,
         val bootNotifyEnabled: Boolean,

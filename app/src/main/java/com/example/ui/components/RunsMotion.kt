@@ -19,16 +19,16 @@ import kotlinx.coroutines.delay
  */
 object RunsMotion {
     val entranceSpring = spring<Float>(
-        dampingRatio = 0.86f,
-        stiffness = 360f
+        dampingRatio = 0.82f,
+        stiffness = 400f
     )
     val softPopSpring = spring<Float>(
-        dampingRatio = 0.68f,
-        stiffness = 460f
+        dampingRatio = 0.66f,
+        stiffness = 480f
     )
     val tabTransitionSpring = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 380f
+        stiffness = 420f
     )
 }
 
@@ -38,7 +38,7 @@ object RunsMotion {
  */
 fun Modifier.runsStaggeredEntrance(
     index: Int,
-    stepDelayMs: Long = 38L,
+    stepDelayMs: Long = 34L,
     maxIndexForDelay: Int = 6
 ): Modifier = composed {
     val progress = remember { Animatable(0f) }
@@ -51,10 +51,10 @@ fun Modifier.runsStaggeredEntrance(
 
     graphicsLayer {
         val p = progress.value
-        val offsetPx = 14.dp.toPx()
+        val offsetPx = 16.dp.toPx()
         alpha = p.coerceIn(0f, 1f)
         translationY = (1f - p) * offsetPx
-        val s = 0.985f + (0.015f * p)
+        val s = 0.975f + (0.025f * p)
         scaleX = s
         scaleY = s
     }

@@ -308,6 +308,9 @@ fun CoachChatSheet(
     messages: List<CoachMessageEntity>,
     isBusy: Boolean,
     mascotName: String = "Runs",
+    mcpBridgeLink: String = "",
+    mcpService24hRunning: Boolean = false,
+    onCopyMcpLink: () -> Unit = {},
     onSendMessage: (String) -> Unit,
     onSyncContext: () -> Unit,
     onDismiss: () -> Unit
@@ -322,7 +325,7 @@ fun CoachChatSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 340.dp, max = 560.dp)
+                .heightIn(min = 340.dp, max = 580.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -334,13 +337,17 @@ fun CoachChatSheet(
             ) {
                 Column {
                     Text(
-                        text = connection.agentName.ifBlank { "Coach MCP" },
+                        text = connection.agentName.ifBlank { "Coach MCP 24h" },
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = if (isConnected) "Conectado via MCP" else "Desconectado — configure em Ajustes",
+                        text = when {
+                            isConnected -> "Conectado via MCP"
+                            mcpService24hRunning -> "Servidor local 24h ativo · pronto para agente"
+                            else -> "Desconectado — configure em Ajustes"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isConnected) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isConnected || mcpService24hRunning) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
@@ -356,6 +363,39 @@ fun CoachChatSheet(
                 }
             }
 
+            if (mcpBridgeLink.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(0.6.dp, RunsTheme.colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Link MCP 24h para agente externo", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
+                            Text(
+                                text = mcpBridgeLink,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        TextButton(
+                            onClick = onCopyMcpLink,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Copiar")
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = RunsTheme.colors.border)
 
             if (messages.isEmpty()) {
@@ -366,8 +406,8 @@ fun CoachChatSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isConnected) {
-                            "Envie uma mensagem ou toque em sincronizar para receber orientação do seu coach externo."
+                        text = if (isConnected || mcpService24hRunning) {
+                            "Envie uma mensagem, sincronize ou cole o Link MCP no seu agente externo para acompanhamento 24h."
                         } else {
                             "O $mascotName funciona 100% offline. Quando quiser, conecte ChatGPT, Claude, Manus ou seu servidor MCP em Ajustes."
                         },

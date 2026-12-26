@@ -4,18 +4,75 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.guardian.RunsCoachBackgroundService
 import com.example.ui.RunsApp
 import com.example.ui.RunsViewModel
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.GoogleAuthHelper
+import com.example.ui.auth.authStateFlow
+import com.example.ui.components.RunsSplashOverlay
+import com.example.ui.theme.MyApplicationTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: RunsViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            RunsApp(viewModel = viewModel)
+            val auth = remember { Firebase.auth }
+            val currentUser by remember(auth) { auth.authStateFlow() }
+                .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+            var showSplash by remember { mutableStateOf(true) }
+            val scope = rememberCoroutineScope()
+            val systemDark = isSystemInDarkTheme()
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                val user = currentUser
+                if (user == null) {
+                    MyApplicationTheme(darkTheme = systemDark) {
+                        AuthScreen(onAuthenticated = {})
+                    }
+                } else {
+                    key(user.uid) {
+                        val vm: RunsViewModel = viewModel(
+                            key = user.uid,
+                            factory = ViewModelProvider.AndroidViewModelFactory.getInstance(application)
+                        )
+                        RunsApp(
+                            viewModel = vm,
+                            currentUser = user,
+                            onSignOut = {
+                                scope.launch {
+                                    RunsCoachBackgroundService.stop(this@MainActivity)
+                                    GoogleAuthHelper.signOutCleanly(this@MainActivity)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                MyApplicationTheme(darkTheme = systemDark) {
+                    RunsSplashOverlay(
+                        visible = showSplash,
+                        onFinished = { showSplash = false }
+                    )
+                }
+            }
         }
     }
 }

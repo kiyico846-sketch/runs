@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, mascot identity, sleep window, and 24/7 MCP agent link metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Preferred user greeting name." },
+        "mascotName": { "type": "string", "description": "Custom mascot display name." },
+        "dailyFocusGoalMinutes": { "type": "integer", "description": "Daily focus goal in minutes (15..240)." },
+        "mcpBridgeId": { "type": "string", "description": "Unique MCP bridge identifier for external AI agents." },
+        "mcpAgentLink": { "type": "string", "description": "Shareable MCP connection URI for agent installation." },
+        "sleepStartHour": { "type": "integer", "description": "Bedtime start hour (0..23)." },
+        "sleepEndHour": { "type": "integer", "description": "Bedtime end hour (0..23)." },
+        "sleepModeEnabled": { "type": "boolean", "description": "Whether automatic bedtime screen lock and sleep shield are active." },
+        "strictProtectionLocked": { "type": "boolean", "description": "Whether anti-tamper phrase hardening is enforced." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "mascotName",
+        "dailyFocusGoalMinutes",
+        "mcpBridgeId",
+        "mcpAgentLink",
+        "sleepStartHour",
+        "sleepEndHour",
+        "sleepModeEnabled",
+        "strictProtectionLocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GoalDoc": {
+      "title": "GoalDoc",
+      "description": "User discipline goal synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "frequency": { "type": "string", "enum": ["diaria", "semanal"] },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "description", "frequency", "completed", "createdAt", "updatedAt"]
+    },
+    "HabitDoc": {
+      "title": "HabitDoc",
+      "description": "Recurring habit and streak state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "cadence": { "type": "string", "enum": ["diario", "semanal"] },
+        "currentStreak": { "type": "integer" },
+        "bestStreak": { "type": "integer" },
+        "lastCompletedEpochDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "cadence", "currentStreak", "bestStreak", "lastCompletedEpochDay", "createdAt", "updatedAt"]
+    },
+    "RestrictionDoc": {
+      "title": "RestrictionDoc",
+      "description": "Immutable blocked domain, keyword, or app restriction rule (cannot be deleted).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["domain", "keyword", "app_limit"] },
+        "target": { "type": "string" },
+        "category": { "type": "string" },
+        "source": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "dailyLimitMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "kind", "target", "category", "source", "enabled", "dailyLimitMinutes", "createdAt", "updatedAt"]
+    },
+    "ScheduleDoc": {
+      "title": "ScheduleDoc",
+      "description": "Sleep or focus schedule window.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "startHour": { "type": "integer" },
+        "startMinute": { "type": "integer" },
+        "endHour": { "type": "integer" },
+        "endMinute": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["sono", "foco"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "startHour", "startMinute", "endHour", "endMinute", "mode", "enabled", "createdAt", "updatedAt"]
+    },
+    "McpBridgeMessage": {
+      "title": "McpBridgeMessage",
+      "description": "24/7 synced coaching message exchanged between Runs and external MCP agents.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["user", "coach", "system"] },
+        "content": { "type": "string" },
+        "sourceAgent": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sender", "content", "sourceAgent", "createdAt", "updatedAt"]
+    },
+    "McpCoachCommand": {
+      "title": "McpCoachCommand",
+      "description": "Action command synced for the 24/7 background MCP coach worker.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actionType": { "type": "string" },
+        "actionTitle": { "type": "string" },
+        "payloadJson": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDENTE", "EXECUTADO", "RECUSADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actionType", "actionTitle", "payloadJson", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, sleep configuration, and MCP coach link state."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/GoalDoc" },
+      "description": "User goals scoped by authenticated UID."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitDoc" },
+      "description": "User habits and streaks scoped by authenticated UID."
+    },
+    "/users/{userId}/restrictions/{restrictionId}": {
+      "schema": { "$ref": "#/entities/RestrictionDoc" },
+      "description": "Append-only immutable restriction list (delete forbidden)."
+    },
+    "/users/{userId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ScheduleDoc" },
+      "description": "Focus and bedtime sleep schedules."
+    },
+    "/users/{userId}/mcp_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/McpBridgeMessage" },
+      "description": "24/7 cloud-synced MCP coach chat log."
+    },
+    "/users/{userId}/coach_commands/{commandId}": {
+      "schema": { "$ref": "#/entities/McpCoachCommand" },
+      "description": "24/7 external agent command queue."
+    }
+  }
+}

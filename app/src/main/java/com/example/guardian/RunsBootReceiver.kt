@@ -61,6 +61,12 @@ class RunsBootReceiver : BroadcastReceiver() {
                             pending.add("permissão de sobreposição")
                         }
                     }
+
+                    if (cfg.mcpServer24hEnabled) {
+                        runCatching { RunsCoachBackgroundService.start(context) }
+                            .onSuccess { restored.add("Coach MCP 24h") }
+                            .onFailure { pending.add("Coach MCP 24h") }
+                    }
                 }
 
                 val isUpdate = action == Intent.ACTION_MY_PACKAGE_REPLACED

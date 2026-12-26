@@ -34,12 +34,9 @@ fun ProtectionScreen(
     onRequestToggleVpn: () -> Unit,
     onAddDomain: (String, String) -> Unit,
     onToggleDomain: (BlockedDomainEntity) -> Unit,
-    onDeleteDomain: (BlockedDomainEntity) -> Unit,
     onAddKeyword: (String) -> Unit,
     onToggleKeyword: (BlockedKeywordEntity) -> Unit,
-    onDeleteKeyword: (BlockedKeywordEntity) -> Unit,
     onSaveAppLimit: (InstalledAppInfo, Int) -> Unit,
-    onDeleteAppLimit: (AppLimitEntity) -> Unit,
     onAddSchedule: (String, Int, Int, Int, Int, String) -> Unit,
     onToggleSchedule: (ScreenScheduleEntity) -> Unit,
     onDeleteSchedule: (ScreenScheduleEntity) -> Unit,
@@ -405,7 +402,10 @@ fun ProtectionScreen(
                     }
                 }
                 item {
-                    InsetGroupedSection(title = "Domínios bloqueados (${state.domains.size})") {
+                    InsetGroupedSection(
+                        title = "Domínios bloqueados (${state.domains.size})",
+                        footer = "Lista imutável: nomes adicionados à restrição não podem ser apagados."
+                    ) {
                         state.domains.forEachIndexed { idx, item ->
                             if (idx > 0) InsetDivider()
                             Row(
@@ -423,13 +423,8 @@ fun ProtectionScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                StatusPill(label = "Fixo", dotColor = RunsTheme.colors.textTertiary)
                                 AppleSwitch(checked = item.isEnabled, onCheckedChange = { onToggleDomain(item) })
-                                IconButton(
-                                    onClick = { onDeleteDomain(item) },
-                                    modifier = Modifier.testTag("delete_domain_${item.id}")
-                                ) {
-                                    Icon(RunsSymbols.TrashThin, contentDescription = "Remover domínio ${item.domain}", modifier = Modifier.size(18.dp))
-                                }
                             }
                         }
                     }
@@ -465,20 +460,22 @@ fun ProtectionScreen(
                     }
                 }
                 item {
-                    InsetGroupedSection(title = "Palavras-chave (${state.keywords.size})") {
+                    InsetGroupedSection(
+                        title = "Palavras-chave (${state.keywords.size})",
+                        footer = "Palavras adicionadas permanecem registradas na lista de restrição."
+                    ) {
                         state.keywords.forEachIndexed { idx, kw ->
                             if (idx > 0) InsetDivider()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(kw.keyword, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                StatusPill(label = "Fixo", dotColor = RunsTheme.colors.textTertiary)
                                 AppleSwitch(checked = kw.isEnabled, onCheckedChange = { onToggleKeyword(kw) })
-                                IconButton(onClick = { onDeleteKeyword(kw) }) {
-                                    Icon(RunsSymbols.TrashThin, contentDescription = "Remover palavra-chave ${kw.keyword}", modifier = Modifier.size(18.dp))
-                                }
                             }
                         }
                     }
@@ -499,13 +496,17 @@ fun ProtectionScreen(
                 }
                 if (state.appLimits.isNotEmpty()) {
                     item {
-                        InsetGroupedSection(title = "Limites ativos") {
+                        InsetGroupedSection(
+                            title = "Limites ativos",
+                            footer = "Limites configurados não podem ser removidos da lista; toque em um app abaixo para ajustar o tempo."
+                        ) {
                             state.appLimits.forEachIndexed { idx, limit ->
                                 if (idx > 0) InsetDivider()
                                 val realUsage = state.installedApps.firstOrNull { it.packageName == limit.packageName }?.usedTodayMinutes ?: limit.usedTodayMinutes
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(limit.appLabel, style = MaterialTheme.typography.titleMedium)
@@ -515,9 +516,7 @@ fun ProtectionScreen(
                                             color = if (realUsage >= limit.dailyLimitMinutes) RunsTheme.colors.danger else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(onClick = { onDeleteAppLimit(limit) }) {
-                                        Icon(RunsSymbols.TrashThin, contentDescription = "Remover limite de ${limit.appLabel}", modifier = Modifier.size(18.dp))
-                                    }
+                                    StatusPill(label = "Fixo", dotColor = RunsTheme.colors.textTertiary)
                                 }
                             }
                         }
@@ -553,6 +552,20 @@ fun ProtectionScreen(
             }
 
             3 -> {
+                item {
+                    RunsCard(
+                        containerColor = RunsTheme.colors.coachContainer,
+                        borderColor = RunsTheme.colors.coach.copy(alpha = 0.35f)
+                    ) {
+                        Text("Modo Sono automático", style = MaterialTheme.typography.titleSmall, color = RunsTheme.colors.coach)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Ao chegar o horário configurado no Modo Sono, o Runs bloqueia a tela e barra aplicativos noturnos/de alto risco, liberando apenas apps essenciais de emergência (ligação, contatos, alarme e mensagens).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 item {
                     Button(
                         onClick = { showScheduleDialog = true },

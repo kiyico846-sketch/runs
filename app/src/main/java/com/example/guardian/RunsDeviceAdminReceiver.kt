@@ -138,5 +138,14 @@ class RunsDeviceAdminReceiver : DeviceAdminReceiver() {
             }
             return false
         }
+
+        fun lockDeviceScreenNow(context: Context): Boolean {
+            if (!isActive(context)) return false
+            return runCatching {
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                dpm.lockNow()
+                true
+            }.getOrDefault(false)
+        }
     }
 }
