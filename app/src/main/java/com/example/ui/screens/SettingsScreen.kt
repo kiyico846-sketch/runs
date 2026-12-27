@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.CoachPermissionEntity
 import com.example.data.local.ThemeMode
 import com.example.mascot.MascotEmotion
 import com.example.mascot.MascotExpression
@@ -55,12 +54,6 @@ fun SettingsScreen(
     onToggleNotifications: (Boolean) -> Unit,
     onRequestSetPin: () -> Unit,
     onRequestRemovePin: () -> Unit,
-    onConnectMcp: (String, String, String) -> Unit,
-    onDisconnectMcp: () -> Unit,
-    onSyncMcpContext: () -> Unit,
-    onToggleMcpPermission: (CoachPermissionEntity) -> Unit,
-    onToggleMcpConfirmation: (CoachPermissionEntity) -> Unit,
-    onClearAuditLogs: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenBrowserShieldSettings: () -> Unit = {},
     onRequestDefaultAssistant: () -> Unit = {},
@@ -68,12 +61,9 @@ fun SettingsScreen(
     onOpenVpnSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestDeviceAdmin: () -> Unit,
-    onToggleMcpServer24h: (Boolean) -> Unit,
-    onCopyMcpEndpoint: () -> Unit,
-    onCopyMcpSecret: () -> Unit,
-    onCopyMcpAgentLink: () -> Unit,
-    onCopyMcpJsonConfig: () -> Unit,
-    onRotateMcpSecret: () -> Unit,
+    onToggleBackgroundProtection: (Boolean) -> Unit,
+    onToggleSettingsSelfProtect: (Boolean) -> Unit = {},
+    onRequestTempSettingsUnlock: () -> Unit = {},
     onToggleSleepScreenLock: (Boolean) -> Unit,
     onTriggerBedtimeLockNow: () -> Unit,
     onSignOut: () -> Unit,
@@ -91,19 +81,12 @@ fun SettingsScreen(
 ) {
     val haptics = rememberRunsHaptics()
     val listState = rememberLazyListState()
-    var mcpUrl by remember(state.coachConnection.endpointUrl) { mutableStateOf(state.coachConnection.endpointUrl) }
-    var mcpAgent by remember(state.coachConnection.agentName) { mutableStateOf(state.coachConnection.agentName) }
-    var mcpToken by remember { mutableStateOf("") }
     var editUserName by remember(state.userName) { mutableStateOf(state.userName) }
     var editMascotName by remember(state.mascotName) { mutableStateOf(state.mascotName) }
 
     // Seções recolhíveis para manter Ajustes minimalista e arejado estilo iOS
     var showProfileEditor by remember { mutableStateOf(false) }
     var showMascotPicker by remember { mutableStateOf(false) }
-    var showMcpBridge24h by remember { mutableStateOf(true) }
-    var showMcpConfig by remember { mutableStateOf(false) }
-    var showMcpPermissions by remember { mutableStateOf(false) }
-    var showAuditLogs by remember { mutableStateOf(false) }
 
     LaunchedEffect(expandPersistenceTrigger) {
         if (expandPersistenceTrigger > 0) {
@@ -118,7 +101,7 @@ fun SettingsScreen(
     }
 
     val displayUser = state.userName.trim().ifEmpty { "Você" }
-    val displayMascot = state.mascotName.trim().ifEmpty { "Runs" }
+    val displayMascot = state.mascotName.trim().ifEmpty { "Winners" }
 
     val lastCheckText = remember(state.lastUpdateCheckMs) {
         if (state.lastUpdateCheckMs <= 0L) {
@@ -165,7 +148,7 @@ fun SettingsScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.runs_logo_blue),
-                        contentDescription = "Logo do Runs",
+                        contentDescription = "Logo do Winners",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(54.dp)
@@ -544,14 +527,13 @@ fun SettingsScreen(
             }
         }
 
-        // Coach MCP (Link 24h para agente externo + Assistente padrão + Servidor remoto)
-        item(key = "mcp_section") {
+        // Inteligência IA Integrada & Assistente do Winners 2.0 (sem MCP/API)
+        item(key = "ai_assistant_section") {
             InsetGroupedSection(
-                title = "Inteligência MCP & Assistente",
-                footer = "Definir o Runs como Assistente de IA principal abre o mascote coach a qualquer hora pelo gesto do sistema. A sobreposição flutuante acima é opcional para manter o mascote visível sobre outros apps.",
+                title = "Coach IA & Assistente",
+                footer = "O Winners 2.0 usa IA integrada diretamente na app (sem chaves de API nem servidores MCP externos). Definir o Winners como Assistente principal abre o Coach IA pelo gesto do sistema.",
                 modifier = Modifier.runsStaggeredEntrance(2)
             ) {
-                val mcpConnected = state.coachConnection.status == "CONECTADO"
                 PermissionActionRow(
                     icon = RunsSymbols.ChatCore,
                     badgeColor = RunsTheme.colors.coach,
@@ -568,279 +550,13 @@ fun SettingsScreen(
                 InsetDivider()
                 SettingToggleRow(
                     icon = RunsSymbols.SyncWaves,
-                    badgeColor = if (state.mcpService24hRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
-                    title = "Coach 24h em segundo plano",
-                    subtitle = if (state.mcpService24hRunning) "Ativo 24h · pronto para agente externo" else "Serviço em segundo plano pausado",
-                    checked = state.mcpServer24hEnabled,
-                    onCheckedChange = onToggleMcpServer24h,
-                    switchTestTag = "settings_mcp_24h_switch"
+                    badgeColor = if (state.backgroundProtectionRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
+                    title = "Proteção Winners 24h",
+                    subtitle = if (state.backgroundProtectionRunning) "Ativo · vigia permissões e Modo Sono" else "Serviço em segundo plano pausado",
+                    checked = state.backgroundProtectionEnabled,
+                    onCheckedChange = onToggleBackgroundProtection,
+                    switchTestTag = "settings_bg_protection_switch"
                 )
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.CopyClipboard,
-                    badgeColor = RunsTheme.colors.coach,
-                    title = "Link MCP & Chave do Agente",
-                    subtitle = if (state.mcpEndpointUrl.isNotBlank()) state.mcpEndpointUrl else "Link pronto para instalar no agente",
-                    expanded = showMcpBridge24h,
-                    onClick = { showMcpBridge24h = !showMcpBridge24h },
-                    trailingBadge = if (state.mcpService24hRunning) "24h" else "Off",
-                    trailingBadgeColor = if (state.mcpService24hRunning) RunsTheme.colors.success else RunsTheme.colors.textTertiary
-                )
-                AnimatedVisibility(visible = showMcpBridge24h) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text("Endpoint MCP HTTP", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
-                                Text(
-                                    text = state.mcpEndpointUrl.ifBlank { "http://127.0.0.1:8765/mcp" },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("Link direto do agente", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
-                                Text(
-                                    text = state.mcpBridgeLink.ifBlank { "Gerando link..." },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    haptics.confirm()
-                                    onCopyMcpAgentLink()
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("copy_mcp_link_button")
-                            ) {
-                                Text("Copiar Link MCP")
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    haptics.confirm()
-                                    onCopyMcpJsonConfig()
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("copy_mcp_json_button")
-                            ) {
-                                Text("Copiar JSON")
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onCopyMcpEndpoint()
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Text("Copiar Endpoint")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onCopyMcpSecret()
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Text("Copiar Chave")
-                            }
-                        }
-
-                        TextButton(
-                            onClick = {
-                                haptics.confirm()
-                                onRotateMcpSecret()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Girar chave de autenticação do agente")
-                        }
-                    }
-                }
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.LinkRings,
-                    badgeColor = if (mcpConnected) RunsTheme.colors.success else RunsTheme.colors.coach,
-                    title = "Servidor Coach MCP",
-                    subtitle = if (mcpConnected) state.coachConnection.agentName.ifBlank { "Conectado" } else "Desconectado — toque para configurar",
-                    expanded = showMcpConfig,
-                    onClick = { showMcpConfig = !showMcpConfig },
-                    trailingBadge = if (mcpConnected) "Online" else "Offline",
-                    trailingBadgeColor = if (mcpConnected) RunsTheme.colors.success else RunsTheme.colors.textTertiary
-                )
-                AnimatedVisibility(visible = showMcpConfig) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Conecte ChatGPT, Claude, Manus ou seu servidor MCP remoto (JSON-RPC 2.0 HTTPS).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (!state.coachConnection.lastError.isNullOrBlank()) {
-                            Text(state.coachConnection.lastError, style = MaterialTheme.typography.bodySmall, color = RunsTheme.colors.danger)
-                        }
-                        OutlinedTextField(
-                            value = mcpAgent,
-                            onValueChange = { mcpAgent = it },
-                            label = { Text("Nome do agente") },
-                            shape = RoundedCornerShape(16.dp),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = mcpUrl,
-                            onValueChange = { mcpUrl = it },
-                            label = { Text("URL HTTPS do servidor MCP") },
-                            placeholder = { Text("https://seu-servidor-mcp.com/mcp") },
-                            shape = RoundedCornerShape(16.dp),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("mcp_url_input")
-                        )
-                        OutlinedTextField(
-                            value = mcpToken,
-                            onValueChange = { mcpToken = it },
-                            label = {
-                                Text(if (state.mcpTokenConfigured) "Token Bearer (salvo — digite para trocar)" else "Token / OAuth Bearer (opcional)")
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("mcp_token_input")
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    onConnectMcp(mcpUrl, mcpToken, mcpAgent)
-                                    mcpToken = ""
-                                },
-                                enabled = !state.isMcpBusy && mcpUrl.isNotBlank(),
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("mcp_connect_button")
-                            ) {
-                                if (state.isMcpBusy) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                } else Text("Conectar")
-                            }
-                            OutlinedButton(
-                                onClick = onSyncMcpContext,
-                                enabled = !state.isMcpBusy && mcpConnected,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) { Text("Sincronizar") }
-                        }
-                        if (mcpConnected || state.mcpTokenConfigured) {
-                            TextButton(onClick = onDisconnectMcp, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Icon(RunsSymbols.UnlinkRings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Revogar token e desconectar", color = RunsTheme.colors.danger)
-                            }
-                        }
-                    }
-                }
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.MixerLines,
-                    badgeColor = Color(0xFF0A84FF),
-                    title = "Permissões granulares",
-                    subtitle = "${state.coachPermissions.count { it.isEnabled }} de ${state.coachPermissions.size} ferramentas ativas",
-                    expanded = showMcpPermissions,
-                    onClick = { showMcpPermissions = !showMcpPermissions }
-                )
-                AnimatedVisibility(visible = showMcpPermissions) {
-                    Column {
-                        state.coachPermissions.forEachIndexed { idx, perm ->
-                            if (idx > 0) InsetDivider()
-                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                        Text(perm.displayTitle, style = MaterialTheme.typography.titleSmall)
-                                        Text(perm.toolName, style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
-                                        Text(perm.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    AppleSwitch(checked = perm.isEnabled, onCheckedChange = { onToggleMcpPermission(perm) })
-                                }
-                                if (perm.toolName in setOf("manage_protection", "manage_goals", "manage_habits")) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Exigir confirmação manual", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Checkbox(checked = perm.requiresConfirmation, onCheckedChange = { onToggleMcpConfirmation(perm) })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.ClockLog,
-                    badgeColor = Color(0xFF64748B),
-                    title = "Audit Log MCP",
-                    subtitle = if (state.auditLogs.isEmpty()) "Sem chamadas registradas" else "${state.auditLogs.size} registro(s)",
-                    expanded = showAuditLogs,
-                    onClick = { showAuditLogs = !showAuditLogs }
-                )
-                AnimatedVisibility(visible = showAuditLogs) {
-                    Column {
-                        if (state.auditLogs.isEmpty()) {
-                            Text(
-                                text = "Nenhuma chamada MCP registrada ainda.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                            )
-                        } else {
-                            state.auditLogs.take(12).forEachIndexed { idx, log ->
-                                if (idx > 0) InsetDivider()
-                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                    Text(
-                                        text = "[${log.statusCode}] ${log.direction} · ${log.method}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when (log.statusCode) {
-                                            "OK" -> RunsTheme.colors.success
-                                            "CONFIRM" -> RunsTheme.colors.warning
-                                            else -> RunsTheme.colors.danger
-                                        }
-                                    )
-                                    Text(log.summary, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            InsetDivider()
-                            TextButton(
-                                onClick = onClearAuditLogs,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Limpar logs de auditoria") }
-                        }
-                    }
-                }
             }
         }
 
@@ -879,7 +595,7 @@ fun SettingsScreen(
                     icon = RunsSymbols.BootArc,
                     badgeColor = RunsTheme.colors.success,
                     title = "Reativar ao ligar o celular",
-                    subtitle = "Retoma VPN DNS e Coach 24h após reinício.",
+                    subtitle = "Retoma VPN DNS e Proteção 24h após reinício.",
                     checked = state.autoStartOnBoot,
                     onCheckedChange = onToggleAutoStartBoot,
                     switchTestTag = "settings_autostart_boot_switch"
@@ -982,6 +698,27 @@ fun SettingsScreen(
                         ) { Text("Definir") }
                     }
                 }
+                InsetDivider()
+                SettingToggleRow(
+                    icon = RunsSymbols.GuardHex,
+                    badgeColor = RunsTheme.colors.coach,
+                    title = "Bloquear página do Winners nos Ajustes",
+                    subtitle = "Impede desativar permissões nos Ajustes e vigia revogações externas (incl. Shizuku/App Ops).",
+                    checked = state.settingsSelfProtectEnabled,
+                    onCheckedChange = onToggleSettingsSelfProtect,
+                    switchTestTag = "settings_self_protect_toggle"
+                )
+                InsetDivider()
+                PermissionActionRow(
+                    icon = RunsSymbols.LockArch,
+                    badgeColor = RunsTheme.colors.warning,
+                    title = "Desbloquear Ajustes por 5 min",
+                    granted = state.tempSettingsUnlockUntilMs > System.currentTimeMillis(),
+                    actionText = "Liberar",
+                    onClick = onRequestTempSettingsUnlock,
+                    buttonTestTag = "settings_temp_unlock_button",
+                    neutralBadge = true
+                )
             }
         }
 
@@ -1009,7 +746,7 @@ fun SettingsScreen(
                             SettingsIconBadge(RunsSymbols.UpdateCircle, Color(0xFF0A84FF))
                             Column {
                                 Text(
-                                    text = "Runs v${state.currentVersionName}",
+                                    text = "Winners v${state.currentVersionName}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
                                 )
                                 val dlSubtitle = when (dlState) {

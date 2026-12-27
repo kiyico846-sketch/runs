@@ -21,14 +21,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Escudo imediato de Navegador e Apps via AccessibilityService:
- * - Intercepta URLs na barra de endereços, termos de pesquisa (?q=...) e abas já abertas
- *   em navegadores populares, bloqueando na primeira tentativa antes do carregamento completo.
+ * Escudo imediato de Navegador, Pinterest e Proteção da página do Winners nos Ajustes:
+ * - Intercepta URLs, termos de pesquisa e abas em navegadores populares.
+ * - Bloqueia TODOS os links externos abertos dentro do Pinterest (WebView ou Custom Tab).
+ * - Protege exclusivamente a página do Winners nos Ajustes do Android após ativação das permissões.
  * - Aplica limites diários de uso por aplicativo em tempo real.
- *
- * Conformidade rigorosa com Google Play Policy:
- * - Nunca inspeciona Configurações do Android (`com.android.settings`), campos de senha
- *   ou o próprio app Runs.
  */
 class RunsBrowserShieldService : AccessibilityService() {
 
@@ -44,6 +41,15 @@ class RunsBrowserShieldService : AccessibilityService() {
     private var activeAppLimits: Map<String, AppLimitEntity> = emptyMap()
 
     @Volatile
+    private var pinterestLinkBlockEnabled: Boolean = true
+
+    @Volatile
+    private var settingsSelfProtectEnabled: Boolean = true
+
+    @Volatile
+    private var tempSettingsUnlockUntilMs: Long = 0L
+
+    @Volatile
     private var lastTriggerMs: Long = 0L
 
     @Volatile
@@ -55,10 +61,21 @@ class RunsBrowserShieldService : AccessibilityService() {
     @Volatile
     private var lastUsagePollMs: Long = 0L
 
+    @Volatile
+    private var lastPinterestSeenMs: Long = 0L
+
+    @Volatile
+    private var lastKnownPkg: String = ""
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         _isConnected.value = true
         val app = applicationContext as RunsApplication
+        scope.launch {
+            // Ao ativar o Escudo, arma a proteção anti-desativação automaticamente.
+            app.preferences.setArmedProtections(a11y = true)
+        }
         scope.launch {
             app.repository.domains.collect { list ->
                 activeDomains = list.filter { it.isEnabled }.map { it.domain.lowercase() }.toSet()
@@ -75,17 +92,54 @@ class RunsBrowserShieldService : AccessibilityService() {
                     .associateBy { it.packageName }
             }
         }
+        scope.launch {
+            app.preferences.pinterestLinkBlockEnabled.collect { enabled ->
+                pinterestLinkBlockEnabled = enabled
+            }
+        }
+        scope.launch {
+            app.preferences.settingsSelfProtectEnabled.collect { enabled ->
+                settingsSelfProtectEnabled = enabled
+            }
+        }
+        scope.launch {
+            app.preferences.tempSettingsUnlockUntilMs.collect { untilMs ->
+                tempSettingsUnlockUntilMs = untilMs
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString()?.trim() ?: return
-        if (pkg.isBlank() || pkg == packageName || pkg in EXCLUDED_PACKAGES) return
+        if (pkg.isBlank()) return
+
+        currentForegroundPackage = pkg
+
+        if (pkg == packageName) return
+
+        // 0. Proteção anti-desativação: bloqueia APENAS a página do Winners nos Ajustes
+        if (pkg in SETTINGS_PACKAGES) {
+            if (settingsSelfProtectEnabled && System.currentTimeMillis() > tempSettingsUnlockUntilMs) {
+                inspectSettingsForWinnersPage(event)
+            }
+            lastKnownPkg = pkg
+            return
+        }
+
+        if (pkg in SYSTEM_EXCLUDED_PACKAGES) {
+            lastKnownPkg = pkg
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (pkg in PINTEREST_PACKAGES) {
+            lastPinterestSeenMs = now
+        }
 
         // 1. Limite diário de aplicativo (quando excedido)
         val appLimit = activeAppLimits[pkg]
         if (appLimit != null) {
-            val now = System.currentTimeMillis()
             if (now - lastUsagePollMs > 12_000L) {
                 lastUsagePollMs = now
                 scope.launch {
@@ -100,11 +154,44 @@ class RunsBrowserShieldService : AccessibilityService() {
                     targetLabel = appLimit.appLabel,
                     reason = "Limite diário de ${appLimit.dailyLimitMinutes} min atingido ($usedMin min usados)."
                 )
+                lastKnownPkg = pkg
                 return
             }
         }
 
-        // 2. Inspeção exclusiva em navegadores conhecidos (URLs, buscas e abas já abertas)
+        // 2. Bloqueio de TODOS os links externos abertos a partir do Pinterest
+        if (pinterestLinkBlockEnabled && pkg in PINTEREST_PACKAGES) {
+            if (detectExternalLinkInsidePinterest(event)) {
+                enforceBlock(
+                    ruleKind = "pinterest_link",
+                    ruleKey = "pinterest_external_link",
+                    targetLabel = "Link externo no Pinterest",
+                    reason = "Links externos dentro do Pinterest estão bloqueados pelo Winners."
+                )
+                lastKnownPkg = pkg
+                return
+            }
+        }
+
+        // Se o utilizador acabou de sair do Pinterest diretamente para um navegador / Custom Tab
+        if (pinterestLinkBlockEnabled &&
+            pkg in BROWSER_PACKAGES &&
+            lastKnownPkg in PINTEREST_PACKAGES &&
+            now - lastPinterestSeenMs in 0..3_000L
+        ) {
+            enforceBlock(
+                ruleKind = "pinterest_link",
+                ruleKey = "pinterest_custom_tab",
+                targetLabel = "Link externo do Pinterest",
+                reason = "Abertura de links externos a partir do Pinterest bloqueada pelo Winners."
+            )
+            lastKnownPkg = pkg
+            return
+        }
+
+        lastKnownPkg = pkg
+
+        // 3. Inspeção de navegadores (URLs, buscas e abas já abertas)
         if (pkg !in BROWSER_PACKAGES) return
         if (activeDomains.isEmpty() && activeKeywords.isEmpty()) return
 
@@ -122,7 +209,6 @@ class RunsBrowserShieldService : AccessibilityService() {
             }
         }
 
-        // Também captura texto recém-digitado na barra de endereço/pesquisa se o nó raiz atrasar 1 frame
         val eventText = event.text?.joinToString(" ")?.take(300).orEmpty()
         val combinedSignal = listOf(extractedUrlBar, eventText)
             .filter { it.isNotBlank() }
@@ -144,9 +230,115 @@ class RunsBrowserShieldService : AccessibilityService() {
             reason = when (matched.kind) {
                 "domain" -> "Site ou link bloqueado: ${matched.ruleKey}"
                 "keyword" -> "Busca ou termo bloqueado: ${matched.ruleKey}"
-                else -> "Conteúdo bloqueado pelo Escudo Runs"
+                else -> "Conteúdo bloqueado pelo Escudo Winners"
             }
         )
+    }
+
+    private fun inspectSettingsForWinnersPage(event: AccessibilityEvent) {
+        val root = rootInActiveWindow ?: return
+        val texts = mutableListOf<String>()
+        try {
+            val eventJoined = event.text?.joinToString(" ").orEmpty()
+            if (eventJoined.isNotBlank()) texts.add(eventJoined)
+
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 40) {
+                val node = queue.removeFirst()
+                visited++
+                if (!node.isPassword) {
+                    val t = node.text?.toString()?.trim().orEmpty()
+                    val cd = node.contentDescription?.toString()?.trim().orEmpty()
+                    if (t.isNotBlank()) texts.add(t)
+                    if (cd.isNotBlank()) texts.add(cd)
+                }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it) }
+                }
+                if (node !== root && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching { root.recycle() }
+            }
+        }
+
+        if (texts.isEmpty()) return
+        val fullLower = texts.joinToString(" ").lowercase()
+        val mentionsWinners = fullLower.contains("winners") ||
+            fullLower.contains(packageName.lowercase())
+        if (!mentionsWinners) return
+
+        val isSensitiveManagementScreen = SETTINGS_SENSITIVE_KEYWORDS.any { it in fullLower }
+        if (!isSensitiveManagementScreen) return
+
+        enforceBlock(
+            ruleKind = "tamper_blocked",
+            ruleKey = "winners_settings_page",
+            targetLabel = "Ajustes do Winners",
+            reason = "Esta página está protegida. Desbloqueie temporariamente com PIN dentro do Winners."
+        )
+    }
+
+    private fun detectExternalLinkInsidePinterest(event: AccessibilityEvent): Boolean {
+        val className = event.className?.toString().orEmpty().lowercase()
+        if (className.contains("webview") || className.contains("browseractivity") || className.contains("inappbrowser")) {
+            return true
+        }
+
+        val root = rootInActiveWindow ?: return false
+        var foundExternal = false
+        try {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 55) {
+                val node = queue.removeFirst()
+                visited++
+                val cls = node.className?.toString().orEmpty().lowercase()
+                if (cls.contains("webview")) {
+                    foundExternal = true
+                    break
+                }
+                if (!node.isPassword) {
+                    val txt = node.text?.toString()?.trim().orEmpty().lowercase()
+                    if (txt.isNotBlank() && isExternalUrlNotPinterest(txt)) {
+                        foundExternal = true
+                        break
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let { queue.addLast(it) }
+                }
+                if (node !== root && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching { root.recycle() }
+            }
+        }
+        return foundExternal
+    }
+
+    private fun isExternalUrlNotPinterest(text: String): Boolean {
+        val trimmed = text.trim()
+        val hasHttp = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        val match = EXTERNAL_URL_REGEX.find(trimmed) ?: return false
+        val host = match.groupValues.getOrNull(1)?.lowercase()?.removePrefix("www.") ?: return false
+        if (host.contains("pinterest.") || host == "pin.it" || host.endsWith(".pinimg.com") || host == "pinimg.com") {
+            return false
+        }
+        return hasHttp || (trimmed.length <= 90 && trimmed.contains('.') && !trimmed.contains(' '))
     }
 
     private fun enforceBlock(
@@ -165,7 +357,13 @@ class RunsBrowserShieldService : AccessibilityService() {
         lastTriggerMs = now
         lastTriggeredKey = debounceKey
 
-        performGlobalAction(if (repeatedRapidly) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+        performGlobalAction(
+            if (repeatedRapidly || ruleKind == "tamper_blocked" || ruleKind == "visual_adult") {
+                GLOBAL_ACTION_HOME
+            } else {
+                GLOBAL_ACTION_BACK
+            }
+        )
 
         ContentShieldActivity.launch(
             context = this,
@@ -175,16 +373,30 @@ class RunsBrowserShieldService : AccessibilityService() {
 
         scope.launch {
             val repo = (applicationContext as RunsApplication).repository
-            if (ruleKind == "app_limit") {
-                repo.logEvent("APP_BLOCKED", targetLabel, reason)
-                repo.recordMascotEvent("APP_BLOCKED", "ALERTA", reason)
-            } else {
-                repo.recordRuleBlocked(
-                    kind = ruleKind,
-                    ruleKey = ruleKey,
-                    targetLabel = targetLabel,
-                    detail = "$reason (Escudo de Navegador)"
-                )
+            when (ruleKind) {
+                "app_limit" -> {
+                    repo.logEvent("APP_BLOCKED", targetLabel, reason)
+                    repo.recordMascotEvent("APP_BLOCKED", "ALERTA", reason)
+                }
+                "tamper_blocked" -> {
+                    repo.logEvent("TAMPER_BLOCKED", targetLabel, reason)
+                    repo.recordMascotEvent("TAMPER_BLOCKED", "ALERTA", "Tentativa de desativar o Winners bloqueada!")
+                }
+                "pinterest_link" -> {
+                    repo.logEvent("PINTEREST_LINK_BLOCKED", targetLabel, reason)
+                    repo.recordMascotEvent("PINTEREST_LINK_BLOCKED", "ALERTA", reason)
+                }
+                "visual_adult" -> {
+                    // Evento já registado pelo WinnersVisualShieldService
+                }
+                else -> {
+                    repo.recordRuleBlocked(
+                        kind = ruleKind,
+                        ruleKey = ruleKey,
+                        targetLabel = targetLabel,
+                        detail = "$reason (Escudo de Navegador)"
+                    )
+                }
             }
         }
     }
@@ -193,7 +405,6 @@ class RunsBrowserShieldService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         pkg: String
     ): Pair<String, String> {
-        // Primeiro tenta IDs oficiais conhecidos da barra de endereços (mais rápido e preciso)
         for (viewId in ADDRESS_BAR_VIEW_IDS) {
             val nodes = runCatching {
                 root.findAccessibilityNodeInfosByViewId(viewId.replace("{pkg}", pkg))
@@ -210,7 +421,6 @@ class RunsBrowserShieldService : AccessibilityService() {
             }
         }
 
-        // Varredura limitada (máx 45 nós) por EditText visível / título
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -274,6 +484,7 @@ class RunsBrowserShieldService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        instance = null
         _isConnected.value = false
         scope.cancel()
         super.onDestroy()
@@ -283,14 +494,63 @@ class RunsBrowserShieldService : AccessibilityService() {
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
-        private val EXCLUDED_PACKAGES = setOf(
+        @Volatile
+        private var instance: RunsBrowserShieldService? = null
+
+        @Volatile
+        var currentForegroundPackage: String = ""
+            private set
+
+        fun enforceVisualBlock(targetLabel: String, reason: String): Boolean {
+            val svc = instance ?: return false
+            svc.enforceBlock(
+                ruleKind = "visual_adult",
+                ruleKey = "visual_ai_block",
+                targetLabel = targetLabel,
+                reason = reason
+            )
+            return true
+        }
+
+        private val SETTINGS_PACKAGES = setOf(
             "com.android.settings",
+            "com.samsung.android.settings"
+        )
+
+        private val SETTINGS_SENSITIVE_KEYWORDS = listOf(
+            "desinstalar",
+            "uninstall",
+            "forçar parada",
+            "force stop",
+            "limpar dados",
+            "clear data",
+            "acessibilidade",
+            "accessibility",
+            "admin",
+            "sobrepor",
+            "overlay",
+            "permiss",
+            "vpn",
+            "informações do app",
+            "app info",
+            "uso de bateria",
+            "battery"
+        )
+
+        private val SYSTEM_EXCLUDED_PACKAGES = setOf(
             "com.google.android.permissioncontroller",
             "com.android.permissioncontroller",
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
             "com.android.systemui"
         )
+
+        private val PINTEREST_PACKAGES = setOf(
+            "com.pinterest",
+            "com.pinterest.twa"
+        )
+
+        private val EXTERNAL_URL_REGEX = Regex("(?:https?://)?([a-z0-9-]+(?:\\.[a-z0-9-]+)+)(?:/|\\?|#|$)")
 
         private val BROWSER_PACKAGES = setOf(
             "com.android.chrome",

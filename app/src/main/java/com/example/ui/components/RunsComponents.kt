@@ -304,19 +304,17 @@ fun SetPinDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CoachChatSheet(
-    connection: CoachConnectionEntity,
     messages: List<CoachMessageEntity>,
     isBusy: Boolean,
-    mascotName: String = "Runs",
-    mcpBridgeLink: String = "",
-    mcpService24hRunning: Boolean = false,
-    onCopyMcpLink: () -> Unit = {},
+    streamingText: String = "",
+    errorMessage: String? = null,
+    mascotName: String = "Winners",
     onSendMessage: (String) -> Unit,
-    onSyncContext: () -> Unit,
+    onRequestDailyInsight: () -> Unit,
+    onDismissError: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
-    val isConnected = connection.status == "CONECTADO"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -337,37 +335,33 @@ fun CoachChatSheet(
             ) {
                 Column {
                     Text(
-                        text = connection.agentName.ifBlank { "Coach MCP 24h" },
+                        text = "$mascotName Coach IA",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = when {
-                            isConnected -> "Conectado via MCP"
-                            mcpService24hRunning -> "Servidor local 24h ativo · pronto para agente"
-                            else -> "Desconectado — configure em Ajustes"
-                        },
+                        text = if (isBusy) "A responder..." else "IA integrada · pronto para te apoiar",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isConnected || mcpService24hRunning) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isBusy) RunsTheme.colors.coach else RunsTheme.colors.success
                     )
                 }
                 IconButton(
-                    onClick = onSyncContext,
+                    onClick = onRequestDailyInsight,
                     enabled = !isBusy,
-                    modifier = Modifier.testTag("coach_sync_button")
+                    modifier = Modifier.testTag("coach_insight_button")
                 ) {
                     if (isBusy) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Outlined.Sync, contentDescription = "Sincronizar contexto com Coach MCP")
+                        Icon(Icons.Outlined.Sync, contentDescription = "Gerar resumo rápido do dia com IA")
                     }
                 }
             }
 
-            if (mcpBridgeLink.isNotBlank()) {
+            if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(0.6.dp, RunsTheme.colors.border),
+                    color = RunsTheme.colors.dangerContainer,
+                    border = BorderStroke(0.6.dp, RunsTheme.colors.danger.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -377,20 +371,17 @@ fun CoachChatSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Link MCP 24h para agente externo", style = MaterialTheme.typography.labelSmall, color = RunsTheme.colors.coach)
-                            Text(
-                                text = mcpBridgeLink,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
                         TextButton(
-                            onClick = onCopyMcpLink,
+                            onClick = onDismissError,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Copiar")
+                            Text("OK")
                         }
                     }
                 }
@@ -398,7 +389,7 @@ fun CoachChatSheet(
 
             HorizontalDivider(color = RunsTheme.colors.border)
 
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && streamingText.isBlank()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -406,11 +397,7 @@ fun CoachChatSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isConnected || mcpService24hRunning) {
-                            "Envie uma mensagem, sincronize ou cole o Link MCP no seu agente externo para acompanhamento 24h."
-                        } else {
-                            "O $mascotName funciona 100% offline. Quando quiser, conecte ChatGPT, Claude, Manus ou seu servidor MCP em Ajustes."
-                        },
+                        text = "Olá! Sou o Coach IA integrado do $mascotName. Pergunta-me sobre o teu foco, metas, hábitos ou pede uma estratégia para evitar distrações.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -447,6 +434,27 @@ fun CoachChatSheet(
                             }
                         }
                     }
+                    if (streamingText.isNotBlank()) {
+                        item(key = "streaming_reply") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.widthIn(max = 300.dp)
+                                ) {
+                                    Text(
+                                        text = streamingText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -458,7 +466,7 @@ fun CoachChatSheet(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    placeholder = { Text("Escreva para seu coach...") },
+                    placeholder = { Text("Escreve para o Coach IA...") },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)

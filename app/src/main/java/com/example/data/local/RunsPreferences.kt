@@ -66,6 +66,14 @@ class RunsPreferences(private val context: Context) {
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val USE_WITHOUT_ACCOUNT = booleanPreferencesKey("use_without_account")
+        val VISUAL_SHIELD_DESIRED = booleanPreferencesKey("visual_shield_desired")
+        val VISUAL_SCAN_INTERVAL_SEC = intPreferencesKey("visual_scan_interval_sec")
+        val PINTEREST_LINK_BLOCK_ENABLED = booleanPreferencesKey("pinterest_link_block_enabled")
+        val SETTINGS_SELF_PROTECT_ENABLED = booleanPreferencesKey("settings_self_protect_enabled")
+        val TEMP_SETTINGS_UNLOCK_UNTIL_MS = longPreferencesKey("temp_settings_unlock_until_ms")
+        val PROTECT_A11Y_ARMED = booleanPreferencesKey("protect_a11y_armed")
+        val PROTECT_OVERLAY_ARMED = booleanPreferencesKey("protect_overlay_armed")
+        val PROTECT_ADMIN_ARMED = booleanPreferencesKey("protect_admin_armed")
     }
 
     val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
@@ -92,7 +100,7 @@ class RunsPreferences(private val context: Context) {
     val onboardingCompleted: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
     val selectedFocusTags: Flow<Set<String>> = context.runsDataStore.data.map { it[Keys.SELECTED_FOCUS_TAGS] ?: emptySet() }
     val userName: Flow<String> = context.runsDataStore.data.map { it[Keys.USER_NAME] ?: "" }
-    val mascotName: Flow<String> = context.runsDataStore.data.map { (it[Keys.MASCOT_NAME] ?: "Runs").ifBlank { "Runs" } }
+    val mascotName: Flow<String> = context.runsDataStore.data.map { (it[Keys.MASCOT_NAME] ?: "Winners").ifBlank { "Winners" } }
     val dailyFocusGoalMinutes: Flow<Int> = context.runsDataStore.data.map { it[Keys.DAILY_FOCUS_GOAL_MIN] ?: 60 }
     val primaryDistraction: Flow<String> = context.runsDataStore.data.map { it[Keys.PRIMARY_DISTRACTION] ?: "" }
     val restoreOverlayOnBoot: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.RESTORE_OVERLAY_ON_BOOT] ?: true }
@@ -102,6 +110,11 @@ class RunsPreferences(private val context: Context) {
     val dismissedUpdateVersion: Flow<String> = context.runsDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
     val lastUpdateCheckMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.LAST_UPDATE_CHECK_MS] ?: 0L }
     val useWithoutAccount: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.USE_WITHOUT_ACCOUNT] ?: false }
+    val visualShieldDesired: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.VISUAL_SHIELD_DESIRED] ?: false }
+    val visualScanIntervalSeconds: Flow<Int> = context.runsDataStore.data.map { (it[Keys.VISUAL_SCAN_INTERVAL_SEC] ?: 7).coerceIn(5, 20) }
+    val pinterestLinkBlockEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.PINTEREST_LINK_BLOCK_ENABLED] ?: true }
+    val settingsSelfProtectEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.SETTINGS_SELF_PROTECT_ENABLED] ?: true }
+    val tempSettingsUnlockUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] ?: 0L }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -149,6 +162,51 @@ class RunsPreferences(private val context: Context) {
 
     suspend fun setUseWithoutAccount(enabled: Boolean) {
         context.runsDataStore.edit { it[Keys.USE_WITHOUT_ACCOUNT] = enabled }
+    }
+
+    suspend fun setVisualShieldDesired(desired: Boolean) {
+        context.runsDataStore.edit { it[Keys.VISUAL_SHIELD_DESIRED] = desired }
+    }
+
+    suspend fun setVisualScanIntervalSeconds(seconds: Int) {
+        context.runsDataStore.edit { it[Keys.VISUAL_SCAN_INTERVAL_SEC] = seconds.coerceIn(5, 20) }
+    }
+
+    suspend fun getVisualScanIntervalSecondsSnapshot(): Int {
+        return (context.runsDataStore.data.first()[Keys.VISUAL_SCAN_INTERVAL_SEC] ?: 7).coerceIn(5, 20)
+    }
+
+    suspend fun setPinterestLinkBlockEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.PINTEREST_LINK_BLOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setSettingsSelfProtectEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.SETTINGS_SELF_PROTECT_ENABLED] = enabled }
+    }
+
+    suspend fun setTempSettingsUnlockUntilMs(epochMs: Long) {
+        context.runsDataStore.edit { it[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] = epochMs }
+    }
+
+    suspend fun getTempSettingsUnlockUntilMsSnapshot(): Long {
+        return context.runsDataStore.data.first()[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] ?: 0L
+    }
+
+    suspend fun setArmedProtections(a11y: Boolean? = null, overlay: Boolean? = null, admin: Boolean? = null) {
+        context.runsDataStore.edit {
+            if (a11y != null) it[Keys.PROTECT_A11Y_ARMED] = a11y
+            if (overlay != null) it[Keys.PROTECT_OVERLAY_ARMED] = overlay
+            if (admin != null) it[Keys.PROTECT_ADMIN_ARMED] = admin
+        }
+    }
+
+    suspend fun getArmedProtectionsSnapshot(): Triple<Boolean, Boolean, Boolean> {
+        val p = context.runsDataStore.data.first()
+        return Triple(
+            p[Keys.PROTECT_A11Y_ARMED] ?: false,
+            p[Keys.PROTECT_OVERLAY_ARMED] ?: false,
+            p[Keys.PROTECT_ADMIN_ARMED] ?: false
+        )
     }
 
     suspend fun setBlockAdultEnabled(enabled: Boolean) {
@@ -303,7 +361,7 @@ class RunsPreferences(private val context: Context) {
     }
 
     suspend fun setMascotName(name: String) {
-        val clean = name.trim().take(24).ifBlank { "Runs" }
+        val clean = name.trim().take(24).ifBlank { "Winners" }
         context.runsDataStore.edit { it[Keys.MASCOT_NAME] = clean }
     }
 
@@ -318,7 +376,7 @@ class RunsPreferences(private val context: Context) {
     suspend fun completeOnboarding(
         focusTags: Set<String>,
         userName: String = "",
-        mascotName: String = "Runs",
+        mascotName: String = "Winners",
         dailyFocusGoalMinutes: Int = 60,
         primaryDistraction: String = ""
     ) {
@@ -326,7 +384,7 @@ class RunsPreferences(private val context: Context) {
             it[Keys.ONBOARDING_COMPLETED] = true
             it[Keys.SELECTED_FOCUS_TAGS] = focusTags
             it[Keys.USER_NAME] = userName.trim().take(40)
-            it[Keys.MASCOT_NAME] = mascotName.trim().take(24).ifBlank { "Runs" }
+            it[Keys.MASCOT_NAME] = mascotName.trim().take(24).ifBlank { "Winners" }
             it[Keys.DAILY_FOCUS_GOAL_MIN] = dailyFocusGoalMinutes.coerceIn(15, 360)
             it[Keys.PRIMARY_DISTRACTION] = primaryDistraction.trim().take(60)
         }

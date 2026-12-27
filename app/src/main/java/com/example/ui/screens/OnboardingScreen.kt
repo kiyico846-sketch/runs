@@ -59,7 +59,7 @@ private val ONBOARDING_PILLS = listOf(
     "Dormir melhor" to MascotEmotion.DORMINDO,
     "Proteção digital" to MascotEmotion.SUSPEITO,
     "Reduzir distrações" to MascotEmotion.EMPOLGADO,
-    "Coach via MCP" to MascotEmotion.PENSANDO
+    "Coach IA integrado" to MascotEmotion.PENSANDO
 )
 
 /**
@@ -71,7 +71,7 @@ private val ONBOARDING_PILLS = listOf(
 fun OnboardingScreen(
     initialTags: Set<String>,
     initialUserName: String = "",
-    initialMascotName: String = "Runs",
+    initialMascotName: String = "Winners",
     initialDailyFocusMinutes: Int = 60,
     initialPrimaryDistraction: String = "",
     hasNotificationPermission: Boolean = true,
@@ -97,7 +97,7 @@ fun OnboardingScreen(
     var selectedTags by remember { mutableStateOf(initialTags.ifEmpty { setOf("Foco profundo", "Proteção digital") }) }
     var dailyFocusMinutes by remember { mutableIntStateOf(initialDailyFocusMinutes.coerceIn(15, 240)) }
     var primaryDistraction by remember { mutableStateOf(initialPrimaryDistraction) }
-    var mascotName by remember { mutableStateOf(initialMascotName.ifBlank { "Runs" }) }
+    var mascotName by remember { mutableStateOf(initialMascotName.ifBlank { "Winners" }) }
     var bedtimeStartHour by remember { mutableIntStateOf(23) }
     var bedtimeEndHour by remember { mutableIntStateOf(7) }
     var enableBedtime by remember { mutableStateOf(true) }
@@ -130,7 +130,7 @@ fun OnboardingScreen(
         onComplete(
             selectedTags,
             userName,
-            mascotName.ifBlank { "Runs" },
+            mascotName.ifBlank { "Winners" },
             dailyFocusMinutes,
             primaryDistraction,
             bedtimeStartHour,
@@ -163,7 +163,7 @@ fun OnboardingScreen(
                 )
                 1 -> UserNameStep(
                     userName = userName,
-                    mascotName = mascotName.ifBlank { "Runs" },
+                    mascotName = mascotName.ifBlank { "Winners" },
                     onUserNameChange = { userName = it },
                     onBack = { step = 0 },
                     onNext = { step = 2 }
@@ -212,7 +212,7 @@ fun OnboardingScreen(
                 )
                 else -> PrivacyWelcomeStep(
                     userName = userName,
-                    mascotName = mascotName.ifBlank { "Runs" },
+                    mascotName = mascotName.ifBlank { "Winners" },
                     selectedTags = selectedTags,
                     dailyFocusMinutes = dailyFocusMinutes,
                     bedtimeStartHour = bedtimeStartHour,
@@ -266,7 +266,7 @@ private fun IntroConstellationStep(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.runs_logo_blue),
-                    contentDescription = "Logo oficial do Runs",
+                    contentDescription = "Logo oficial do Winners",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(22.dp)
@@ -340,7 +340,7 @@ private fun IntroConstellationStep(
         Spacer(modifier = Modifier.height(14.dp))
 
         Text(
-            text = "Runs",
+            text = "Winners",
             style = MaterialTheme.typography.displayLarge.copy(
                 fontSize = 48.sp,
                 letterSpacing = (-1.2).sp
@@ -420,7 +420,7 @@ private fun DashedPillGoalsStep(
                 textDecoration = TextDecoration.Underline
             )
             Text(
-                text = " o Runs?",
+                text = " o Winners?",
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                 color = onAtmosphere
             )
@@ -644,7 +644,7 @@ private fun PrivacyWelcomeStep(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Você mantém o controle total sobre permissões, proteção e conexão MCP.",
+            text = "Tu manténs o controlo total sobre permissões, proteção e Escudo Visual IA.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -667,7 +667,7 @@ private fun PrivacyWelcomeStep(
             InsetDivider()
             PrivacyFeatureRow(
                 icon = Icons.Outlined.AutoAwesome,
-                title = "Coach MCP sob seu comando",
+                title = "Coach IA sob o teu comando",
                 subtitle = "Mudanças sensíveis sempre pedem confirmação manual."
             )
         }

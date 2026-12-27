@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
 import androidx.core.app.NotificationCompat
@@ -19,12 +20,9 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.RunsApplication
-import com.example.data.RunsRepository
-import com.example.data.cloud.CloudStreamState
 import com.example.data.local.ScreenScheduleEntity
-import com.example.mcp.LocalMcpHttpServer
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.example.mascot.FloatingMascotOverlayService
+import com.example.mascot.MascotExpression
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,31 +35,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
 
 /**
- * Serviço 24/7 em segundo plano do Runs:
- * - Mantém o servidor MCP local (127.0.0.1:8765/mcp) ativo para agentes externos;
- * - Escuta comandos remotos do Coach no Firestore (users/{uid}/coach_commands);
- * - Monitora o Modo Sono para bloquear a tela automaticamente na hora de dormir e
- *   barrar aplicativos noturnos/de risco liberando somente apps essenciais de emergência.
+ * Serviço 24/7 em segundo plano do Winners 2.0 (sem MCP nem API externa):
+ * - Monitora o Modo Sono para bloquear a tela automaticamente na hora de dormir.
+ * - Vigia revogações externas de permissões sensíveis (incluindo via Shizuku + App Ops)
+ *   e dispara alerta imediato caso alguma proteção ativada seja desativada sem PIN.
  */
 class RunsCoachBackgroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var localMcpServer: LocalMcpHttpServer? = null
-    private var commandsJob: Job? = null
     private var sleepMonitorJob: Job? = null
+    private var tamperWatchdogJob: Job? = null
     private var lastShieldLaunchMs = 0L
+    private var lastTamperAlertMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        val notification = buildNotification("Coach 24h & Modo Sono ativos em segundo plano")
+        val notification = buildNotification("Proteção Winners 24h & Modo Sono ativos")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -74,268 +70,122 @@ class RunsCoachBackgroundService : Service() {
         _isRunning.value = true
 
         val app = applicationContext as RunsApplication
-        scope.launch {
-            val enabled24h = app.preferences.isMcpServer24hEnabledSnapshot()
-            if (enabled24h) {
-                startLocalMcp(app)
-            }
-        }
-        startCloudCoachCommandLoop(app)
         startBedtimeMonitorLoop(app)
+        startTamperWatchdogLoop(app)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action
-        val app = applicationContext as RunsApplication
-        when (action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_REFRESH -> {
-                scope.launch {
-                    val enabled24h = app.preferences.isMcpServer24hEnabledSnapshot()
-                    if (enabled24h) startLocalMcp(app) else stopLocalMcp()
-                }
-            }
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         _isRunning.value = false
-        commandsJob?.cancel()
         sleepMonitorJob?.cancel()
-        localMcpServer?.destroy()
-        localMcpServer = null
+        tamperWatchdogJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun startLocalMcp(app: RunsApplication) {
-        if (localMcpServer == null) {
-            localMcpServer = LocalMcpHttpServer(
-                context = this,
-                dispatcher = app.coachToolDispatcher,
-                secretProvider = { app.preferences.ensureMcpBridgeCredentials().second }
-            )
-        }
-        localMcpServer?.start()
-    }
-
-    private fun stopLocalMcp() {
-        localMcpServer?.stop()
-    }
-
-    private fun startCloudCoachCommandLoop(app: RunsApplication) {
-        commandsJob?.cancel()
-        commandsJob = scope.launch {
+    /**
+     * Deteta revogações externas de permissões sensíveis (ex.: via Shizuku + App Ops
+     * ou Ajustes) fora de uma janela autorizada de desbloqueio por PIN.
+     */
+    private fun startTamperWatchdogLoop(app: RunsApplication) {
+        tamperWatchdogJob?.cancel()
+        tamperWatchdogJob = scope.launch {
+            delay(8_000L)
             while (isActive) {
-                val user = Firebase.auth.currentUser
-                if (user == null) {
-                    delay(4_000L)
-                    continue
-                }
                 runCatching {
-                    app.cloudRepository.observePendingCoachCommands().collect { stream ->
-                        if (stream is CloudStreamState.Success) {
-                            for (cmd in stream.data) {
-                                val toolName = when (cmd.actionType) {
-                                    "ADD_GOAL" -> "manage_goals"
-                                    "ADD_RESTRICTION" -> "manage_protection"
-                                    "SEND_MESSAGE" -> "send_coaching_message"
-                                    "SYNC_CONTEXT" -> "get_user_context"
-                                    else -> cmd.actionType
-                                }
-                                val payload = runCatching { JSONObject(cmd.payloadJson) }.getOrDefault(JSONObject())
-                                val outcome = when (cmd.actionType) {
-                                    "SET_MASCOT_MOOD" -> {
-                                        val emotion = payload.optString("emotion", "FELIZ").uppercase()
-                                        val expression = payload.optString("expression", "blink").ifBlank { "blink" }
-                                        val message = payload.optString("message", "").trim()
-                                        val wakeOverlay = payload.optBoolean("wakeOverlay", true)
-                                        val autoHideSec = payload.optInt("autoHideSeconds", 0).takeIf { it in 4..30 }
-                                        val displayMsg = message.ifBlank {
-                                            com.example.mascot.MascotEmotion.fromKey(emotion).defaultMessage
-                                        }
-                                        app.repository.setMascotEmotion(emotion, displayMsg, expression)
-                                        val styleKey = app.preferences.getMascotVisualStyleSnapshot()
-                                        if (wakeOverlay) {
-                                            com.example.mascot.FloatingMascotOverlayService.wake(
-                                                context = this@RunsCoachBackgroundService,
-                                                emotionKey = emotion,
-                                                message = message.ifBlank { null },
-                                                expressionKey = expression,
-                                                styleKey = styleKey,
-                                                autoHideSeconds = autoHideSec
-                                            )
-                                        } else {
-                                            com.example.mascot.FloatingMascotOverlayService.update(
-                                                context = this@RunsCoachBackgroundService,
-                                                sizeDp = app.preferences.getBootRestoreSnapshot().overlaySizeDp,
-                                                emotionKey = emotion,
-                                                styleKey = styleKey,
-                                                expressionKey = expression,
-                                                message = message.ifBlank { null },
-                                                autoHideSeconds = autoHideSec
-                                            )
-                                        }
-                                        app.repository.recordMascotEvent(
-                                            trigger = "REMOTE_MOOD",
-                                            emotion = emotion,
-                                            message = displayMsg,
-                                            expression = expression,
-                                            wakeOverlay = false
-                                        )
-                                        "EXECUTADO"
-                                    }
-                                    "SHOW_OVERLAY_MESSAGE" -> {
-                                        val message = payload.optString("message", "").trim().take(160)
-                                        val emotion = payload.optString("emotion", "FALANDO").uppercase()
-                                        val expression = payload.optString("expression", "wave").ifBlank { "wave" }
-                                        val wakeOverlay = payload.optBoolean("wakeOverlay", true)
-                                        val autoHideSec = payload.optInt("autoHideSeconds", 0).takeIf { it in 4..30 }
-                                        if (message.isNotBlank()) {
-                                            app.repository.addCoachMessage("coach", message, emotion)
-                                            app.repository.recordMascotEvent(
-                                                trigger = "REMOTE_MESSAGE",
-                                                emotion = emotion,
-                                                message = message,
-                                                expression = expression,
-                                                wakeOverlay = false
-                                            )
-                                            if (wakeOverlay) {
-                                                com.example.mascot.FloatingMascotOverlayService.wake(
-                                                    context = this@RunsCoachBackgroundService,
-                                                    emotionKey = emotion,
-                                                    message = message,
-                                                    expressionKey = expression,
-                                                    styleKey = app.preferences.getMascotVisualStyleSnapshot(),
-                                                    autoHideSeconds = autoHideSec
-                                                )
-                                            }
-                                            "EXECUTADO"
-                                        } else {
-                                            "RECUSADO"
-                                        }
-                                    }
-                                    "TRIGGER_WARNING", "BLOCK_NOW" -> {
-                                        val target = payload.optString("target", "Ação externa").trim().take(80).ifBlank { "Ação externa" }
-                                        val reason = payload.optString("reason", "Atenção: ação bloqueada pelo seu Coach IA.").trim().take(180)
-                                        val emotion = payload.optString("emotion", "ALERTA").uppercase()
-                                        val launchShield = payload.optBoolean("launchShield", cmd.actionType == "BLOCK_NOW")
-                                        app.repository.logEvent(
-                                            if (cmd.actionType == "BLOCK_NOW") "APP_BLOCKED" else "LIMIT_EXCEEDED",
-                                            target,
-                                            reason
-                                        )
-                                        app.repository.recordMascotEvent(
-                                            trigger = "REMOTE_ALERT",
-                                            emotion = emotion,
-                                            message = reason,
-                                            expression = com.example.mascot.MascotExpression.ALERT_PULSE.key,
-                                            wakeOverlay = false
-                                        )
-                                        com.example.mascot.FloatingMascotOverlayService.wake(
-                                            context = this@RunsCoachBackgroundService,
-                                            emotionKey = emotion,
-                                            message = reason,
-                                            expressionKey = com.example.mascot.MascotExpression.ALERT_PULSE.key,
-                                            styleKey = app.preferences.getMascotVisualStyleSnapshot()
-                                        )
-                                        if (cmd.actionType == "BLOCK_NOW" && launchShield) {
-                                            ContentShieldActivity.launch(
-                                                context = this@RunsCoachBackgroundService,
-                                                blockedTarget = target,
-                                                reason = reason
-                                            )
-                                        }
-                                        "EXECUTADO"
-                                    }
-                                    "TRIGGER_SLEEP" -> {
-                                        RunsDeviceAdminReceiver.lockDeviceScreenNow(this@RunsCoachBackgroundService)
-                                        app.repository.recordMascotEvent(
-                                            "BEDTIME_STARTED",
-                                            "DORMINDO",
-                                            "Coach ativou o Modo Sono.",
-                                            expression = com.example.mascot.MascotExpression.BLINK.key,
-                                            wakeOverlay = true
-                                        )
-                                        "EXECUTADO"
-                                    }
-                                    "START_FOCUS" -> {
-                                        val mins = payload.optInt("minutes", 25).coerceIn(5, 180)
-                                        val endMs = System.currentTimeMillis() + mins * 60_000L
-                                        val label = payload.optString("label", "Coach 24h")
-                                        app.preferences.saveFocusSession(endMs, mins, label)
-                                        app.repository.logEvent("FOCUS_STARTED", "Coach 24h", "Sessão iniciada pelo agente ($mins min)", mins)
-                                        app.repository.recordMascotEvent(
-                                            "FOCUS_STARTED",
-                                            "OUVINDO",
-                                            "Foco de $mins min iniciado pelo Coach!",
-                                            expression = com.example.mascot.MascotExpression.SMILE.key,
-                                            wakeOverlay = true
-                                        )
-                                        "EXECUTADO"
-                                    }
-                                    else -> {
-                                        val res = app.coachToolDispatcher.dispatchToolCall(toolName, payload)
-                                        if (toolName == "manage_protection") {
-                                            RunsVpnService.reloadRules(this@RunsCoachBackgroundService)
-                                        }
-                                        if (res.optString("status") == "denied") "RECUSADO" else "EXECUTADO"
-                                    }
-                                }
-                                app.cloudRepository.updateCoachCommandStatus(cmd.id, outcome)
+                    val unlockUntil = app.preferences.getTempSettingsUnlockUntilMsSnapshot()
+                    val (a11yArmed, overlayArmed, adminArmed) = app.preferences.getArmedProtectionsSnapshot()
+
+                    val a11yActive = RunsBrowserShieldService.isEnabledInSystem(this@RunsCoachBackgroundService)
+                    val overlayActive = Settings.canDrawOverlays(this@RunsCoachBackgroundService)
+                    val adminActive = RunsDeviceAdminReceiver.isActive(this@RunsCoachBackgroundService)
+
+                    // Arma automaticamente assim que cada permissão for concedida
+                    if (a11yActive && !a11yArmed) app.preferences.setArmedProtections(a11y = true)
+                    if (overlayActive && !overlayArmed) app.preferences.setArmedProtections(overlay = true)
+                    if (adminActive && !adminArmed) app.preferences.setArmedProtections(admin = true)
+
+                    if (System.currentTimeMillis() > unlockUntil) {
+                        val revoked = mutableListOf<String>()
+                        if (a11yArmed && !a11yActive) revoked.add("Escudo de Navegador/Pinterest")
+                        if (overlayArmed && !overlayActive) revoked.add("Mascote sobreposto")
+                        if (adminArmed && !adminActive) revoked.add("Admin do dispositivo")
+
+                        if (revoked.isNotEmpty()) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastTamperAlertMs > 60_000L) {
+                                lastTamperAlertMs = now
+                                val joined = revoked.joinToString(", ")
+                                val msg = "Atenção: $joined foi desativado fora do Winners. Reative para manter a proteção."
+                                app.repository.logEvent("TAMPER_DETECTED", joined, msg)
+                                app.repository.recordMascotEvent(
+                                    trigger = "TAMPER_DETECTED",
+                                    emotion = "ALERTA",
+                                    message = msg,
+                                    expression = MascotExpression.ALERT_PULSE.key,
+                                    wakeOverlay = true
+                                )
+                                postTamperAlertNotification(msg)
                             }
                         }
                     }
                 }
-                delay(5_000L)
+                delay(12_000L)
             }
         }
     }
-
-    private var lastUsageRefreshMs = 0L
-    private var cachedTodayUsage: Map<String, Int> = emptyMap()
 
     private fun startBedtimeMonitorLoop(app: RunsApplication) {
         sleepMonitorJob?.cancel()
         sleepMonitorJob = scope.launch {
             while (isActive) {
                 runCatching {
-                    val schedules = app.repository.getActiveSchedulesSnapshot()
-                    val activeSleep = RunsRepository.findActiveSleepSchedule(schedules)
-                    if (activeSleep != null) {
-                        enforceSleepWindow(app, activeSleep)
+                    val activeSchedules = app.repository.getActiveSchedulesSnapshot()
+                    val bedtime = activeSchedules.firstOrNull { it.mode == "BEDTIME" && it.isEnabled }
+                    if (bedtime != null && isInsideWindow(bedtime)) {
+                        enforceSleepWindow(app, bedtime)
                     } else {
-                        enforceDaytimeAppLimits(app)
+                        checkAppLimitsFallback(app)
                     }
                 }
-                delay(2_500L)
+                delay(3_500L)
             }
         }
     }
 
-    private suspend fun enforceDaytimeAppLimits(app: RunsApplication) {
-        val limits = app.repository.getAppLimitsSnapshot()
-            .filter { it.isEnabled && it.blockWhenExceeded }
-        if (limits.isEmpty()) return
+    private fun isInsideWindow(schedule: ScreenScheduleEntity): Boolean {
+        val cal = Calendar.getInstance()
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val startMin = schedule.startHour * 60 + schedule.startMinute
+        val endMin = schedule.endHour * 60 + schedule.endMinute
+        return if (startMin <= endMin) {
+            nowMin in startMin until endMin
+        } else {
+            nowMin >= startMin || nowMin < endMin
+        }
+    }
 
+    private suspend fun checkAppLimitsFallback(app: RunsApplication) {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!pm.isInteractive) return
+        val limits = app.repository.appLimits.first().filter { it.isEnabled && it.blockWhenExceeded }
+        if (limits.isEmpty()) return
 
-        val fgPackage = UsageStatsHelper.getForegroundPackageName(this@RunsCoachBackgroundService) ?: return
+        val fgPackage = UsageStatsHelper.getForegroundPackageName(this) ?: return
+        if (fgPackage == packageName) return
         val matched = limits.firstOrNull { it.packageName == fgPackage } ?: return
-
-        val now = System.currentTimeMillis()
-        if (now - lastUsageRefreshMs > 12_000L) {
-            lastUsageRefreshMs = now
-            cachedTodayUsage = UsageStatsHelper.getTodayUsageByPackage(this@RunsCoachBackgroundService)
-        }
-        val usedMin = cachedTodayUsage[fgPackage] ?: matched.usedTodayMinutes
+        val usageMap = UsageStatsHelper.getTodayUsageByPackage(this)
+        val usedMin = usageMap[fgPackage] ?: matched.usedTodayMinutes
         if (usedMin < matched.dailyLimitMinutes) return
 
+        val now = System.currentTimeMillis()
         if (now - lastShieldLaunchMs < 2_500L) return
         lastShieldLaunchMs = now
 
@@ -395,7 +245,7 @@ class RunsCoachBackgroundService : Service() {
             trigger = "APP_BLOCKED",
             emotion = "SUSPEITO",
             message = "$label bloqueado no Modo Sono.",
-            expression = com.example.mascot.MascotExpression.ALERT_PULSE.key,
+            expression = MascotExpression.ALERT_PULSE.key,
             wakeOverlay = true
         )
         SleepShieldActivity.launch(
@@ -433,18 +283,50 @@ class RunsCoachBackgroundService : Service() {
         }.getOrDefault(pkg)
     }
 
+    private fun postTamperAlertNotification(message: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val pi = PendingIntent.getActivity(
+            this,
+            5199,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val alert = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_runs_notification)
+            .setContentTitle("Alerta de proteção — Winners")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(TAMPER_NOTIFICATION_ID, alert)
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Coach 24h & Modo Sono",
+                    "Winners 24h & Modo Sono",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Mantém o link MCP 24h ativo e aplica a proteção automática de sono."
+                    description = "Monitora o Modo Sono e vigia revogações externas de proteção."
                 }
                 nm.createNotificationChannel(ch)
+            }
+            if (nm.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                val alertCh = NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Alertas de desativação",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Avisa imediatamente se uma proteção do Winners for desativada fora do app."
+                }
+                nm.createNotificationChannel(alertCh)
             }
         }
     }
@@ -460,7 +342,7 @@ class RunsCoachBackgroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_runs_notification)
-            .setContentTitle("Runs Coach 24h")
+            .setContentTitle("Winners Proteção 24h")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
@@ -469,8 +351,10 @@ class RunsCoachBackgroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "runs_coach_24h_channel"
+        private const val CHANNEL_ID = "winners_protection_24h_channel"
+        private const val ALERT_CHANNEL_ID = "winners_tamper_alert_channel"
         private const val NOTIFICATION_ID = 5101
+        private const val TAMPER_NOTIFICATION_ID = 5199
         private const val ACTION_START = "com.example.guardian.ACTION_START_COACH_24H"
         private const val ACTION_REFRESH = "com.example.guardian.ACTION_REFRESH_COACH_24H"
         private const val ACTION_STOP = "com.example.guardian.ACTION_STOP_COACH_24H"

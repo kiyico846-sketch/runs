@@ -142,7 +142,7 @@ fun HomeScreen(
                     }
                     GlassCircleIconButton(
                         icon = RunsSymbols.ChatCore,
-                        contentDescription = "Abrir Coach MCP",
+                        contentDescription = "Abrir Coach IA",
                         onClick = onOpenCoach,
                         modifier = Modifier.testTag("home_top_coach_button")
                     )
@@ -491,10 +491,10 @@ fun HomeScreen(
                             label = "${state.mascotEmotion.labelPt} · ${state.mascotEmotion.shapeLabelPt}",
                             dotColor = state.mascotEmotion.ringColor
                         )
-                        val mcpOnline = state.coachConnection.status == "CONECTADO" || state.mcpService24hRunning
+                        val visualOn = state.visualShieldStatus.isRunning && !state.visualShieldStatus.isPaused
                         StatusPill(
-                            label = if (mcpOnline) "MCP 24h" else "Local",
-                            dotColor = if (mcpOnline) RunsTheme.colors.coach else RunsTheme.colors.textTertiary
+                            label = if (visualOn) "Escudo IA" else "Coach IA",
+                            dotColor = if (visualOn) RunsTheme.colors.success else RunsTheme.colors.coach
                         )
                     }
 
@@ -602,7 +602,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Coach MCP",
+                                text = "Coach IA",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -611,7 +611,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Confirmação sensível proposta pelo Coach MCP
+                // Confirmação pendente opcional
                 if (pending.isNotEmpty()) {
                     val item = pending.first()
                     RunsCard(
@@ -619,7 +619,7 @@ fun HomeScreen(
                         borderColor = RunsTheme.colors.warning.copy(alpha = 0.45f)
                     ) {
                         Text(
-                            text = "Confirmação MCP pendente (${pending.size})",
+                            text = "Aviso pendente (${pending.size})",
                             style = MaterialTheme.typography.titleMedium,
                             color = RunsTheme.colors.warning
                         )

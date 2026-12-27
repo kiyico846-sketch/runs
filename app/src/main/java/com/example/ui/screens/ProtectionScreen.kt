@@ -44,7 +44,14 @@ fun ProtectionScreen(
     onCancelFocus: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenBrowserShieldSettings: () -> Unit = {},
-    onOpenPersistenceSettings: () -> Unit = {}
+    onOpenPersistenceSettings: () -> Unit = {},
+    onStartVisualShield: () -> Unit = {},
+    onTogglePauseVisualShield: () -> Unit = {},
+    onStopVisualShield: () -> Unit = {},
+    onSetVisualScanInterval: (Int) -> Unit = {},
+    onTogglePinterestLinkBlock: (Boolean) -> Unit = {},
+    onToggleSettingsSelfProtect: (Boolean) -> Unit = {},
+    onRequestTempSettingsUnlock: () -> Unit = {}
 ) {
     val haptics = rememberRunsHaptics()
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -229,7 +236,7 @@ fun ProtectionScreen(
                                 text = if (shieldOn) {
                                     "Bloqueia na hora buscas por palavras-chave, links e abas abertas."
                                 } else {
-                                    "Ative a acessibilidade do Runs para barrar buscas e abas já abertas na hora."
+                                    "Ative a acessibilidade do Winners para barrar buscas e abas já abertas na hora."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -254,6 +261,289 @@ fun ProtectionScreen(
                         .testTag("protection_browser_shield_button")
                 ) {
                     Text(if (shieldOn) "Gerenciar Escudo de Navegador" else "Ativar Escudo Imediato")
+                }
+            }
+        }
+
+        // Card Escudo Visual IA (Nudez, Adulto & Sugestivo em qualquer app)
+        item {
+            val vs = state.visualShieldStatus
+            val isRunning = vs.isRunning
+            val isPaused = vs.isPaused
+            val statusLabel = when {
+                isRunning && isPaused -> "Pausado"
+                isRunning -> "Ativo"
+                else -> "Inativo"
+            }
+            val statusColor = when {
+                isRunning && isPaused -> RunsTheme.colors.warning
+                isRunning -> RunsTheme.colors.success
+                else -> RunsTheme.colors.textTertiary
+            }
+            RunsCard(
+                borderColor = when {
+                    isRunning && !isPaused -> RunsTheme.colors.success.copy(alpha = 0.45f)
+                    isRunning && isPaused -> RunsTheme.colors.warning.copy(alpha = 0.40f)
+                    else -> RunsTheme.colors.border
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isRunning && !isPaused) RunsTheme.colors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    tint = if (isRunning && !isPaused) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Escudo Visual IA",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Deteta nudez, conteúdo adulto e sugestivo em qualquer app com o ecrã ligado.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    StatusPill(label = statusLabel, dotColor = statusColor)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Privacidade: os frames são analisados apenas em memória via IA integrada e nunca são guardados no telemóvel. Podes pausar ou parar a qualquer momento na notificação.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!vs.lastError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = vs.lastError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RunsTheme.colors.danger
+                    )
+                } else if (vs.lastMessage.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Último aviso: ${vs.lastMessage} · Bloqueios hoje: ${vs.blocksToday}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Intervalo de análise: ${state.visualScanIntervalSeconds}s",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 7, 10, 15).forEach { sec ->
+                        val selected = state.visualScanIntervalSeconds == sec
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                haptics.tick()
+                                onSetVisualScanInterval(sec)
+                            },
+                            label = { Text("${sec}s") },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("visual_interval_${sec}s")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                if (!isRunning) {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onStartVisualShield()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("start_visual_shield_button")
+                    ) {
+                        Text("Ativar Escudo Visual IA")
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.tick()
+                                onTogglePauseVisualShield()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pause_visual_shield_button")
+                        ) {
+                            Text(if (isPaused) "Retomar" else "Pausar")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                haptics.confirm()
+                                onStopVisualShield()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("stop_visual_shield_button")
+                        ) {
+                            Text("Parar", color = RunsTheme.colors.danger)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card Bloqueio de Links Externos no Pinterest
+        item {
+            RunsCard(
+                borderColor = if (state.pinterestLinkBlockEnabled) RunsTheme.colors.success.copy(alpha = 0.40f) else RunsTheme.colors.border
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (state.pinterestLinkBlockEnabled) RunsTheme.colors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LinkOff,
+                                    contentDescription = null,
+                                    tint = if (state.pinterestLinkBlockEnabled) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Bloquear links no Pinterest",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Bloqueia todos os links e sites externos abertos dentro do Pinterest (requer Acessibilidade ativa).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    AppleSwitch(
+                        checked = state.pinterestLinkBlockEnabled,
+                        onCheckedChange = {
+                            haptics.confirm()
+                            onTogglePinterestLinkBlock(it)
+                        },
+                        modifier = Modifier.testTag("pinterest_link_block_switch")
+                    )
+                }
+            }
+        }
+
+        // Card Proteção contra Desativação nos Ajustes (Shizuku / App Ops watchdog)
+        item {
+            val unlockActive = state.tempSettingsUnlockUntilMs > System.currentTimeMillis()
+            val unlockMinLeft = if (unlockActive) {
+                ((state.tempSettingsUnlockUntilMs - System.currentTimeMillis()) / 60_000L + 1L).coerceAtLeast(1L)
+            } else 0L
+            RunsCard(
+                borderColor = if (state.settingsSelfProtectEnabled) RunsTheme.colors.coach.copy(alpha = 0.45f) else RunsTheme.colors.border
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RunsTheme.colors.coachContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = RunsTheme.colors.coach,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Proteger página do Winners",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Bloqueia apenas a página do Winners nos Ajustes do Android e alerta se permissões forem revogadas fora da app (inclusive via Shizuku + App Ops).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    AppleSwitch(
+                        checked = state.settingsSelfProtectEnabled,
+                        onCheckedChange = {
+                            haptics.confirm()
+                            onToggleSettingsSelfProtect(it)
+                        },
+                        modifier = Modifier.testTag("settings_self_protect_switch")
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        haptics.confirm()
+                        onRequestTempSettingsUnlock()
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("temp_unlock_settings_button")
+                ) {
+                    Text(
+                        if (unlockActive) "Ajustes liberados (${unlockMinLeft} min restantes)"
+                        else "Desbloquear Ajustes por 5 min"
+                    )
                 }
             }
         }

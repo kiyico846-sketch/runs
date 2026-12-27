@@ -9,8 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.RunsApplication
+import com.example.ai.WinnersAiEngine
 import com.example.assistant.RunsAssistantHelper
-import com.example.data.cloud.RunsCloudRepository
 import com.example.data.local.*
 import com.example.guardian.InstalledAppInfo
 import com.example.guardian.PinSecurityManager
@@ -20,13 +20,13 @@ import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
 import com.example.guardian.RunsVpnService
 import com.example.guardian.UsageStatsHelper
+import com.example.guardian.VisualShieldStatus
+import com.example.guardian.WinnersVisualShieldService
 import com.example.mascot.FloatingMascotOverlayService
 import com.example.mascot.MascotEmotion
 import com.example.mascot.MascotExpression
 import com.example.mascot.MascotStateMachine
 import com.example.mascot.MascotVisualStyle
-import com.example.mcp.LocalMcpHttpServer
-import com.example.mcp.McpResult
 import com.example.update.ApkDownloadResult
 import com.example.update.ApkLaunchResult
 import com.example.update.ApkUpdateInstaller
@@ -34,13 +34,14 @@ import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
 import com.example.update.UpdateInstallStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import okhttp3.Call
-import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
 
@@ -81,7 +82,7 @@ data class RunsUiState(
     val onboardingCompleted: Boolean = false,
     val selectedFocusTags: Set<String> = emptySet(),
     val userName: String = "",
-    val mascotName: String = "Runs",
+    val mascotName: String = "Winners",
     val dailyFocusGoalMinutes: Int = 60,
     val primaryDistraction: String = "",
     val isVpnActive: Boolean = false,
@@ -136,18 +137,19 @@ data class RunsUiState(
     val coachMessages: List<CoachMessageEntity> = emptyList(),
     val pendingConfirmations: List<PendingConfirmationEntity> = emptyList(),
     val auditLogs: List<McpAuditLogEntity> = emptyList(),
-    val mcpTokenConfigured: Boolean = false,
-    val isMcpBusy: Boolean = false,
+    val isCoachBusy: Boolean = false,
+    val coachStreamingText: String = "",
+    val coachError: String? = null,
     val accountEmail: String = "",
     val isLocalMode: Boolean = false,
-    val mcpEndpointUrl: String = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
-    val mcpBridgeId: String = "",
-    val mcpBridgeSecret: String = "",
-    val mcpBridgeLink: String = "",
-    val mcpJsonConfig: String = "",
-    val mcpServer24hEnabled: Boolean = true,
-    val mcpService24hRunning: Boolean = false,
+    val backgroundProtectionEnabled: Boolean = true,
+    val backgroundProtectionRunning: Boolean = false,
     val sleepScreenLockEnabled: Boolean = true,
+    val visualShieldStatus: VisualShieldStatus = VisualShieldStatus(),
+    val visualScanIntervalSeconds: Int = 7,
+    val pinterestLinkBlockEnabled: Boolean = true,
+    val settingsSelfProtectEnabled: Boolean = true,
+    val tempSettingsUnlockUntilMs: Long = 0L,
     val permissions: SystemPermissionsState = SystemPermissionsState(),
     val blockedTodayCount: Int = 0,
     val focusMinutesToday: Int = 0,
@@ -165,12 +167,12 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RunsApplication
     private val repo = app.repository
     private val prefs = app.preferences
-    private val mcpClient = app.mcpClient
-    private val dispatcher = app.coachToolDispatcher
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     private val _focusRemainingSeconds = MutableStateFlow(0L)
-    private val _isMcpBusy = MutableStateFlow(false)
+    private val _isCoachBusy = MutableStateFlow(false)
+    private val _coachStreamingText = MutableStateFlow("")
+    private val _coachError = MutableStateFlow<String?>(null)
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val _permissions = MutableStateFlow(SystemPermissionsState())
 
@@ -186,7 +188,6 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             repo.ensureSeeded()
-            prefs.ensureMcpBridgeCredentials()
         }
         observeAllSources()
         refreshSystemState()
@@ -502,40 +503,58 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             repo.auditLogs.collect { list -> _uiState.update { it.copy(auditLogs = list) } }
         }
         viewModelScope.launch {
-            prefs.mcpToken.collect { token -> _uiState.update { it.copy(mcpTokenConfigured = token.isNotBlank()) } }
-        }
-        viewModelScope.launch {
             combine(
-                prefs.mcpBridgeId,
-                prefs.mcpBridgeSecret,
                 prefs.mcpServer24hEnabled,
                 RunsCoachBackgroundService.isRunning,
                 prefs.sleepScreenLockEnabled
-            ) { id, secret, enabled24h, running24h, sleepLock ->
-                McpSleepTuple(id, secret, enabled24h, running24h, sleepLock)
-            }.collect { tuple ->
-                val link = if (tuple.bridgeId.isNotBlank() && tuple.secret.isNotBlank()) {
-                    LocalMcpHttpServer.buildAgentLinkUri(tuple.bridgeId, tuple.secret)
-                } else ""
-                val jsonCfg = if (tuple.bridgeId.isNotBlank() && tuple.secret.isNotBlank()) {
-                    LocalMcpHttpServer.buildAgentJsonConfig(tuple.bridgeId, tuple.secret)
-                } else ""
+            ) { enabled24h, running24h, sleepLock ->
+                Triple(enabled24h, running24h, sleepLock)
+            }.collect { (enabled24h, running24h, sleepLock) ->
                 _uiState.update {
                     it.copy(
-                        mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
-                        mcpBridgeId = tuple.bridgeId,
-                        mcpBridgeSecret = tuple.secret,
-                        mcpBridgeLink = link,
-                        mcpJsonConfig = jsonCfg,
-                        mcpServer24hEnabled = tuple.mcp24hEnabled,
-                        mcpService24hRunning = tuple.mcp24hRunning,
-                        sleepScreenLockEnabled = tuple.sleepLockEnabled
+                        backgroundProtectionEnabled = enabled24h,
+                        backgroundProtectionRunning = running24h,
+                        sleepScreenLockEnabled = sleepLock
                     )
                 }
             }
         }
         viewModelScope.launch {
-            _isMcpBusy.collect { busy -> _uiState.update { it.copy(isMcpBusy = busy) } }
+            WinnersVisualShieldService.status.collect { vs ->
+                _uiState.update { it.copy(visualShieldStatus = vs) }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                prefs.visualScanIntervalSeconds,
+                prefs.pinterestLinkBlockEnabled,
+                prefs.settingsSelfProtectEnabled,
+                prefs.tempSettingsUnlockUntilMs
+            ) { interval, pinterest, selfProtect, unlockUntil ->
+                Quad(interval, pinterest, selfProtect, unlockUntil)
+            }.collect { (interval, pinterest, selfProtect, unlockUntil) ->
+                _uiState.update {
+                    it.copy(
+                        visualScanIntervalSeconds = interval,
+                        pinterestLinkBlockEnabled = pinterest,
+                        settingsSelfProtectEnabled = selfProtect,
+                        tempSettingsUnlockUntilMs = unlockUntil
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(_isCoachBusy, _coachStreamingText, _coachError) { busy, streaming, err ->
+                Triple(busy, streaming, err)
+            }.collect { (busy, streaming, err) ->
+                _uiState.update {
+                    it.copy(
+                        isCoachBusy = busy,
+                        coachStreamingText = streaming,
+                        coachError = err
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             _installedApps.collect { apps -> _uiState.update { it.copy(installedApps = apps) } }
@@ -615,16 +634,6 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         _uiState.update { it.copy(accountEmail = email.orEmpty(), isLocalMode = false) }
         viewModelScope.launch(Dispatchers.IO) {
-            val (bridgeId, secret) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId(uid))
-            _uiState.update {
-                it.copy(
-                    mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
-                    mcpBridgeId = bridgeId,
-                    mcpBridgeSecret = secret,
-                    mcpBridgeLink = LocalMcpHttpServer.buildAgentLinkUri(bridgeId, secret),
-                    mcpJsonConfig = LocalMcpHttpServer.buildAgentJsonConfig(bridgeId, secret)
-                )
-            }
             if (lastSyncedUid != uid) {
                 lastSyncedUid = uid
                 repo.syncWithCloudOnLogin(uid, displayName)
@@ -639,16 +648,6 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun onLocalModeStarted(context: Context) {
         _uiState.update { it.copy(accountEmail = "", isLocalMode = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            val (bridgeId, secret) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId("local_device"))
-            _uiState.update {
-                it.copy(
-                    mcpEndpointUrl = LocalMcpHttpServer.LOCAL_ENDPOINT_URL,
-                    mcpBridgeId = bridgeId,
-                    mcpBridgeSecret = secret,
-                    mcpBridgeLink = LocalMcpHttpServer.buildAgentLinkUri(bridgeId, secret),
-                    mcpJsonConfig = LocalMcpHttpServer.buildAgentJsonConfig(bridgeId, secret)
-                )
-            }
             if (prefs.isMcpServer24hEnabledSnapshot()) {
                 RunsCoachBackgroundService.start(context.applicationContext)
             }
@@ -660,37 +659,63 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 
-    fun copyToClipboard(context: Context, label: String, text: String, feedback: String) {
-        if (text.isBlank()) {
-            showToast("Credenciais ainda estão sendo preparadas.")
-            return
-        }
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        showToast(feedback)
-    }
-
-    fun setMcpServer24hEnabled(context: Context, enabled: Boolean) {
+    fun setBackgroundProtectionEnabled(context: Context, enabled: Boolean) {
         viewModelScope.launch {
             prefs.setMcpServer24hEnabled(enabled)
             if (enabled) {
                 RunsCoachBackgroundService.start(context.applicationContext)
-                showToast("Coach 24h em segundo plano ativado.")
+                showToast("Proteção Winners 24h ativada.")
             } else {
                 RunsCoachBackgroundService.stop(context.applicationContext)
-                showToast("Coach 24h em segundo plano pausado.")
+                showToast("Proteção Winners 24h pausada.")
             }
         }
     }
 
-    fun rotateMcpBridgeSecret(context: Context) {
+    fun setVisualScanIntervalSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(5, 20)
         viewModelScope.launch {
-            prefs.regenerateMcpBridgeSecret()
-            if (prefs.isMcpServer24hEnabledSnapshot()) {
-                RunsCoachBackgroundService.refresh(context.applicationContext)
-            }
-            showToast("Chave MCP renovada. Copie o novo link para seu agente.")
+            prefs.setVisualScanIntervalSeconds(clamped)
+            showToast("Intervalo de análise visual ajustado para ${clamped}s.")
         }
+    }
+
+    fun setPinterestLinkBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setPinterestLinkBlockEnabled(enabled)
+            showToast(
+                if (enabled) "Bloqueio de links externos no Pinterest ativado."
+                else "Bloqueio de links externos no Pinterest desativado."
+            )
+        }
+    }
+
+    fun setSettingsSelfProtectEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setSettingsSelfProtectEnabled(enabled)
+            showToast(
+                if (enabled) "Proteção da página do Winners nos Ajustes ativada."
+                else "Proteção da página do Winners nos Ajustes desativada."
+            )
+        }
+    }
+
+    fun unlockSettingsTemporarily(minutes: Int = 5) {
+        viewModelScope.launch {
+            val until = System.currentTimeMillis() + minutes * 60_000L
+            prefs.setTempSettingsUnlockUntilMs(until)
+            repo.logEvent("SETTINGS_UNLOCK", "Ajustes", "Desbloqueio temporário de $minutes min concedido")
+            showToast("Página do Winners nos Ajustes liberada por $minutes minutos.")
+        }
+    }
+
+    fun stopVisualShield(context: Context) {
+        WinnersVisualShieldService.stop(context)
+        showToast("Escudo Visual IA desligado.")
+    }
+
+    fun togglePauseVisualShield(context: Context) {
+        WinnersVisualShieldService.togglePause(context)
     }
 
     fun setSleepScreenLockEnabled(enabled: Boolean) {
@@ -741,7 +766,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateMascotName(name: String) {
-        val clean = name.trim().take(24).ifBlank { "Runs" }
+        val clean = name.trim().take(24).ifBlank { "Winners" }
         viewModelScope.launch {
             prefs.setMascotName(clean)
             repo.updateMascotName(clean)
@@ -776,7 +801,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         enableBedtime: Boolean = false,
         createDailyFocusGoal: Boolean = true
     ) {
-        val cleanMascot = mascotName.trim().take(24).ifBlank { "Runs" }
+        val cleanMascot = mascotName.trim().take(24).ifBlank { "Winners" }
         val cleanUser = userName.trim().take(40)
         viewModelScope.launch {
             prefs.completeOnboarding(
@@ -832,7 +857,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 "Tô de olho no seu foco hoje!",
                 "Qual meta vamos riscar agora?",
                 "Pequenos passos viram grandes sequências.",
-                "Se precisar de ajuda, chame o Coach MCP."
+                "Se precisar de apoio, chama o Coach IA."
             )
             repo.setMascotEmotion(next.name, messages.random())
         }
@@ -901,7 +926,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             app.database.mascotAndCoachDao().upsertMascotProfile(
                 MascotProfileEntity(
                     id = 1,
-                    name = current.mascotName.ifBlank { "Runs" },
+                    name = current.mascotName.ifBlank { "Winners" },
                     emotion = current.mascotEmotion.name,
                     statusBubble = current.mascotBubble,
                     showArmsAndLegs = next
@@ -927,7 +952,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                     autoHideEnabled = st.overlayAutoHideEnabled,
                     autoHideSeconds = st.overlayAutoHideSeconds
                 )
-                showToast("Mascote Runs flutuante ativado.")
+                showToast("Mascote Winners flutuante ativado.")
             } else {
                 FloatingMascotOverlayService.stop(context)
                 showToast("Mascote flutuante ocultado.")
@@ -989,7 +1014,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             repo.unlockAchievement("SHIELD_ON")
             repo.logEvent("VPN_STARTED", "VPN Local", "Proteção DNS offline iniciada")
             repo.recordMascotEvent("FOCUS_STARTED", "OUVINDO", "Escudo DNS local ativado!")
-            showToast("Proteção Runs ativada.")
+            showToast("Proteção Winners ativada.")
         }
     }
 
@@ -1209,7 +1234,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                     downloadedMb = 0f,
                     totalMb = null
                 ),
-                updateStatusMessage = "Baixando Runs v${info.versionName}..."
+                updateStatusMessage = "Baixando Winners v${info.versionName}..."
             )
         }
 
@@ -1302,9 +1327,9 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                         updateStatusMessage = "Autorize 'Instalar apps desconhecidos' para continuar."
                     )
                 }
-                showToast("Ative 'Permitir desta fonte' e volte ao Runs para instalar.")
+                showToast("Ative 'Permitir desta fonte' e volte ao Winners para instalar.")
                 if (!ApkUpdateInstaller.openInstallPermissionSettings(context)) {
-                    showToast("Abra Ajustes do Android e permita instalar apps desconhecidos para o Runs.")
+                    showToast("Abra Ajustes do Android e permita instalar apps desconhecidos para o Winners.")
                 }
             }
             ApkLaunchResult.MissingFile -> {
@@ -1577,163 +1602,110 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.deleteHabit(habit) }
     }
 
-    // ---- Cliente MCP & Coach Externo ----
-    fun connectMcpServer(endpointUrl: String, token: String, agentLabel: String) {
-        viewModelScope.launch {
-            _isMcpBusy.value = true
-            repo.recordMascotEvent("MCP_SYNCING", "PENSANDO", "Conectando ao servidor MCP...")
-            val finalToken = token.ifBlank { prefs.getMcpTokenSnapshot() }
-            when (val result = mcpClient.initializeAndDiscover(endpointUrl, finalToken)) {
-                is McpResult.Success -> {
-                    val info = result.data
-                    if (finalToken.isNotBlank()) prefs.saveMcpToken(finalToken)
-                    repo.saveCoachConnection(
-                        CoachConnectionEntity(
-                            id = 1,
-                            agentName = agentLabel.ifBlank { info.serverName },
-                            endpointUrl = endpointUrl.trim(),
-                            protocolVersion = info.protocolVersion,
-                            status = "CONECTADO",
-                            lastError = null,
-                            lastSyncAt = System.currentTimeMillis(),
-                            discoveredToolsCount = info.discoveredTools.size
-                        )
-                    )
-                    repo.unlockAchievement("MCP_LINKED")
-                    repo.addAuditLog(
-                        "OUTBOUND",
-                        "initialize",
-                        "Conectado a ${info.serverName} (${info.discoveredTools.size} ferramentas)",
-                        "OK"
-                    )
-                    repo.recordMascotEvent("COACH_MESSAGE_RECEIVED", "FELIZ", "Coach MCP conectado com sucesso!")
-                    showToast("Coach MCP conectado!")
-                }
-                is McpResult.Error -> {
-                    repo.saveCoachConnection(
-                        _uiState.value.coachConnection.copy(
-                            agentName = agentLabel.ifBlank { "Coach MCP" },
-                            endpointUrl = endpointUrl.trim(),
-                            status = "ERRO",
-                            lastError = result.message
-                        )
-                    )
-                    repo.addAuditLog("OUTBOUND", "initialize", result.message, "ERROR")
-                    repo.recordMascotEvent("TAMPER_DETECTED", "ALERTA", "Falha ao conectar ao MCP: ${result.message.take(70)}")
-                    showToast(result.message)
-                }
-            }
-            _isMcpBusy.value = false
-        }
+    // ---- Coach IA Nativo (Firebase AI Logic / Gemini) ----
+    private fun buildCoachContextSummary(): String {
+        val s = _uiState.value
+        val activeGoals = s.goals.filter { !it.isCompleted }.take(5).joinToString("; ") { it.title }
+        val habitsSummary = s.habits.take(5).joinToString("; ") { "${it.title} (${it.currentStreak}d)" }
+        val recent = s.recentEvents.take(5).joinToString("; ") { "${it.eventType}: ${it.target}" }
+        return buildString {
+            appendLine("Utilizador: ${s.userName.ifBlank { "Amigo(a)" }}")
+            appendLine("Mascote: ${s.mascotName.ifBlank { "Winners" }}")
+            appendLine("Foco hoje: ${s.focusMinutesToday} min (meta: ${s.dailyFocusGoalMinutes} min)")
+            appendLine("Bloqueios hoje: ${s.blockedTodayCount}")
+            appendLine("VPN DNS ativa: ${if (s.isVpnActive) "sim" else "não"}")
+            appendLine("Escudo Visual IA: ${if (s.visualShieldStatus.isRunning && !s.visualShieldStatus.isPaused) "ativo" else "inativo"}")
+            appendLine("Bloqueio Pinterest: ${if (s.pinterestLinkBlockEnabled) "ativo" else "desativado"}")
+            if (activeGoals.isNotBlank()) appendLine("Metas pendentes: $activeGoals")
+            if (habitsSummary.isNotBlank()) appendLine("Hábitos: $habitsSummary")
+            if (recent.isNotBlank()) appendLine("Eventos recentes: $recent")
+        }.trim()
     }
 
-    fun disconnectAndRevokeMcp() {
-        viewModelScope.launch {
-            prefs.revokeMcpToken()
-            repo.saveCoachConnection(CoachConnectionEntity(status = "DESCONECTADO"))
-            repo.addAuditLog("LOCAL", "revoke_token", "Credencial MCP revogada pelo usuário", "OK")
-            repo.recordMascotEvent("INTERACTION_TAP", "FELIZ", "Coach desconectado. Continuo funcionando offline!")
-            showToast("Token revogado e coach desconectado.")
-        }
-    }
+    fun requestDailyCoachInsight() {
+        if (_isCoachBusy.value) return
+        sendPromptToNativeCoach(
+            userVisibleText = "Faz-me um resumo rápido do meu foco hoje e dá-me 1 dica prática.",
+            prompt = """
+                Contexto atual do utilizador no Winners:
+                ${buildCoachContextSummary()}
 
-    fun syncContextToCoach() {
-        viewModelScope.launch {
-            val conn = _uiState.value.coachConnection
-            if (conn.endpointUrl.isBlank() || conn.status != "CONECTADO") {
-                showToast("Conecte um servidor MCP em Ajustes primeiro.")
-                return@launch
-            }
-            _isMcpBusy.value = true
-            repo.recordMascotEvent("MCP_SYNCING", "PENSANDO", "Enviando resumo autorizado ao Coach MCP...")
-            val ctx = dispatcher.buildAuthorizedUserContext()
-            val token = prefs.getMcpTokenSnapshot()
-            when (val res = mcpClient.callTool(conn.endpointUrl, token, "get_user_context", ctx)) {
-                is McpResult.Success -> {
-                    val reply = extractMcpText(res.data) ?: "Contexto sincronizado com seu coach externo."
-                    repo.addCoachMessage("coach", reply, "FALANDO")
-                    repo.saveCoachConnection(conn.copy(lastSyncAt = System.currentTimeMillis(), lastError = null))
-                    repo.addAuditLog("OUTBOUND", "get_user_context", "Contexto enviado e respondido", "OK")
-                    repo.recordMascotEvent("COACH_MESSAGE_RECEIVED", "FALANDO", reply.take(110))
-                }
-                is McpResult.Error -> {
-                    repo.addAuditLog("OUTBOUND", "get_user_context", res.message, "ERROR")
-                    showToast(res.message)
-                }
-            }
-            _isMcpBusy.value = false
-        }
+                Faz um resumo motivador e objetivo do dia do utilizador e sugere uma única ação concreta para os próximos 20 minutos.
+            """.trimIndent(),
+            saveUserBubble = false
+        )
     }
 
     fun sendMessageToCoach(text: String) {
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || _isCoachBusy.value) return
+        val recentHistory = _uiState.value.coachMessages.takeLast(6).joinToString("\n") { msg ->
+            val role = if (msg.sender == "user") "Utilizador" else "Coach"
+            "$role: ${msg.content.take(240)}"
+        }
+        val prompt = buildString {
+            appendLine("Contexto atual do utilizador no Winners:")
+            appendLine(buildCoachContextSummary())
+            if (recentHistory.isNotBlank()) {
+                appendLine()
+                appendLine("Histórico recente:")
+                appendLine(recentHistory)
+            }
+            appendLine()
+            appendLine("Mensagem atual do utilizador: $clean")
+        }
+        sendPromptToNativeCoach(userVisibleText = clean, prompt = prompt, saveUserBubble = true)
+    }
+
+    private fun sendPromptToNativeCoach(
+        userVisibleText: String,
+        prompt: String,
+        saveUserBubble: Boolean
+    ) {
         viewModelScope.launch {
-            repo.addCoachMessage("user", clean, "OUVINDO")
-            val conn = _uiState.value.coachConnection
-            if (conn.endpointUrl.isBlank() || conn.status != "CONECTADO") {
-                val localNote = "Nenhum agente MCP conectado no momento. Configure seu servidor em Ajustes → Coach MCP para receber respostas do seu coach externo."
-                repo.addCoachMessage("sistema", localNote, "PENSANDO")
-                repo.recordMascotEvent("INTERACTION_TAP", "CURIOSO", "Conecte um coach MCP em Ajustes quando quiser conversar.")
-                return@launch
+            if (saveUserBubble) {
+                repo.addCoachMessage("user", userVisibleText, "OUVINDO")
             }
-            _isMcpBusy.value = true
-            repo.recordMascotEvent("MCP_SYNCING", "PENSANDO", "Aguardando retorno do Coach MCP...")
-            val args = JSONObject().apply {
-                put("message", clean)
-                put("context", dispatcher.buildAuthorizedUserContext())
+            _coachError.value = null
+            _coachStreamingText.value = ""
+            _isCoachBusy.value = true
+            repo.recordMascotEvent("AI_THINKING", "PENSANDO", "A pensar na melhor dica para ti...")
+            try {
+                val reply = WinnersAiEngine.streamCoachReply(prompt) { partial ->
+                    _coachStreamingText.value = partial
+                }.ifBlank { "Estou aqui para te apoiar no teu foco. Diz-me o que queres priorizar agora." }
+                _coachStreamingText.value = ""
+                repo.addCoachMessage("coach", reply, "FALANDO")
+                repo.recordMascotEvent("COACH_MESSAGE_RECEIVED", "FALANDO", reply.take(110))
+            } catch (e: TimeoutCancellationException) {
+                val msg = "O Coach IA demorou demasiado a responder. Tenta novamente em instantes."
+                _coachStreamingText.value = ""
+                _coachError.value = msg
+                repo.recordMascotEvent("TAMPER_DETECTED", "ALERTA", msg)
+            } catch (e: CancellationException) {
+                _coachStreamingText.value = ""
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Não foi possível contactar o Coach IA neste momento."
+                _coachStreamingText.value = ""
+                _coachError.value = msg
+                repo.recordMascotEvent("TAMPER_DETECTED", "ALERTA", "Erro ao falar com o Coach IA.")
+            } finally {
+                _isCoachBusy.value = false
             }
-            val res = mcpClient.callTool(conn.endpointUrl, prefs.getMcpTokenSnapshot(), "send_coaching_message", args)
-            when (res) {
-                is McpResult.Success -> {
-                    val reply = extractMcpText(res.data) ?: "Mensagem recebida pelo coach MCP."
-                    repo.addCoachMessage("coach", reply, "FALANDO")
-                    repo.addAuditLog("OUTBOUND", "send_coaching_message", "Mensagem trocada com coach", "OK")
-                    repo.recordMascotEvent("COACH_MESSAGE_RECEIVED", "FALANDO", reply.take(110))
-                }
-                is McpResult.Error -> {
-                    repo.addCoachMessage("sistema", "Erro MCP: ${res.message}", "ALERTA")
-                    repo.addAuditLog("OUTBOUND", "send_coaching_message", res.message, "ERROR")
-                }
-            }
-            _isMcpBusy.value = false
         }
     }
 
-    fun toggleMcpPermission(perm: CoachPermissionEntity) {
-        viewModelScope.launch { repo.updatePermission(perm.copy(isEnabled = !perm.isEnabled)) }
-    }
-
-    fun toggleMcpConfirmationRequired(perm: CoachPermissionEntity) {
-        viewModelScope.launch { repo.updatePermission(perm.copy(requiresConfirmation = !perm.requiresConfirmation)) }
-    }
-
-    fun approveConfirmation(item: PendingConfirmationEntity) {
-        viewModelScope.launch {
-            dispatcher.applyPendingConfirmation(item)
-            RunsVpnService.reloadRules(app)
-            showToast("Alteração aprovada e aplicada.")
-        }
+    fun clearCoachError() {
+        _coachError.value = null
     }
 
     fun rejectConfirmation(item: PendingConfirmationEntity) {
         viewModelScope.launch {
             repo.resolveConfirmation(item.id, approved = false)
-            repo.addAuditLog("LOCAL", item.toolName, "Rejeitado pelo usuário: ${item.actionTitle}", "DENIED")
-            showToast("Solicitação rejeitada.")
+            showToast("Solicitação descartada.")
         }
-    }
-
-    fun clearAuditLogs() {
-        viewModelScope.launch { repo.clearAuditLogs() }
-    }
-
-    private fun extractMcpText(obj: JSONObject): String? {
-        val direct = obj.optString("message").takeIf { it.isNotBlank() }
-        if (direct != null) return direct
-        val arr = obj.optJSONArray("content") ?: return null
-        val first = arr.optJSONObject(0) ?: return null
-        return first.optString("text").takeIf { it.isNotBlank() }
     }
 
     private fun startOfDayMs(dayOffset: Int): Long {
@@ -1747,13 +1719,6 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
-    private data class McpSleepTuple(
-        val bridgeId: String,
-        val secret: String,
-        val mcp24hEnabled: Boolean,
-        val mcp24hRunning: Boolean,
-        val sleepLockEnabled: Boolean
-    )
     private data class PersistenceUpdateTuple(
         val restoreOverlayOnBoot: Boolean,
         val bootNotifyEnabled: Boolean,

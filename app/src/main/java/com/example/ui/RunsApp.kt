@@ -3,6 +3,7 @@ package com.example.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -43,6 +44,7 @@ import com.example.data.local.ThemeMode
 import com.example.guardian.RunsBrowserShieldService
 import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
+import com.example.guardian.WinnersVisualShieldService
 import com.example.ui.components.CoachChatSheet
 import com.example.ui.components.HardenedChallengeDialog
 import com.example.ui.components.LiquidGlassCapsuleBar
@@ -158,7 +160,7 @@ fun RunsApp(
         viewModel.refreshSystemState()
         when {
             RunsDeviceAdminReceiver.isActive(context) -> {
-                viewModel.postToast("Runs ativado como Admin do dispositivo.")
+                viewModel.postToast("Winners ativado como Admin do dispositivo.")
             }
             result.resultCode == Activity.RESULT_CANCELED -> {
                 viewModel.postToast("Ativação cancelada. Você pode permitir em Apps de administração do Android.")
@@ -175,9 +177,35 @@ fun RunsApp(
     ) {
         viewModel.refreshSystemState()
         if (RunsAssistantHelper.isDefaultAssistantHeld(context)) {
-            viewModel.postToast("Runs definido como Assistente de IA principal.")
+            viewModel.postToast("Winners definido como Assistente de IA principal.")
         } else {
-            viewModel.postToast("Você pode escolher o Runs nas configurações de Assistente padrão.")
+            viewModel.postToast("Você pode escolher o Winners nas configurações de Assistente padrão.")
+        }
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            WinnersVisualShieldService.start(context, result.resultCode, data)
+            viewModel.postToast("Escudo Visual IA iniciado.")
+        } else {
+            viewModel.postToast("Captura de ecrã cancelada. O Escudo Visual IA não foi iniciado.")
+        }
+    }
+
+    fun requestStartVisualShield() {
+        val mpm = context.getSystemService(MediaProjectionManager::class.java)
+        if (mpm == null) {
+            viewModel.postToast("Captura de ecrã indisponível neste dispositivo.")
+            return
+        }
+        val launched = runCatching {
+            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+        }.isSuccess
+        if (!launched) {
+            viewModel.postToast("Não foi possível abrir o pedido de captura de ecrã.")
         }
     }
 
@@ -265,7 +293,7 @@ fun RunsApp(
                 val opened = RunsDeviceAdminReceiver.openDeviceAdminSettings(context)
                 viewModel.postToast(
                     if (opened) {
-                        "Ative o Runs manualmente em Apps de administração."
+                        "Ative o Winners manualmente em Apps de administração."
                     } else {
                         "Não foi possível abrir as configurações de administração neste aparelho."
                     }
@@ -284,7 +312,7 @@ fun RunsApp(
     fun openBrowserShieldSettings() {
         val opened = RunsBrowserShieldService.openAccessibilitySettings(context)
         if (!opened) {
-            viewModel.postToast("Abra Acessibilidade no Android e ative o Escudo de Navegador do Runs.")
+            viewModel.postToast("Abra Acessibilidade no Android e ative o Escudo de Navegador do Winners.")
         }
     }
 
@@ -295,7 +323,7 @@ fun RunsApp(
             if (launched) return
         }
         if (!RunsAssistantHelper.openAssistantSystemSettings(context)) {
-            viewModel.postToast("Abra Configurações → Apps padrão → Assistente digital para escolher o Runs.")
+            viewModel.postToast("Abra Configurações → Apps padrão → Assistente digital para escolher o Winners.")
         }
     }
 
@@ -374,14 +402,17 @@ fun RunsApp(
                 val actionDesc = when (currentRoute) {
                     RunsRoute.HABITS.route -> "Nova meta ou hábito"
                     RunsRoute.PROTECTION.route -> "Alternar proteção VPN"
-                    RunsRoute.SETTINGS.route -> "Sincronizar Coach MCP"
-                    else -> "Abrir Coach MCP"
+                    RunsRoute.SETTINGS.route -> "Resumo do dia com IA"
+                    else -> "Abrir Coach IA"
                 }
                 val onActionClick: () -> Unit = {
                     when (currentRoute) {
                         RunsRoute.HABITS.route -> habitsCreateTrigger++
                         RunsRoute.PROTECTION.route -> requestToggleVpn()
-                        RunsRoute.SETTINGS.route -> viewModel.syncContextToCoach()
+                        RunsRoute.SETTINGS.route -> {
+                            showCoachSheet = true
+                            viewModel.requestDailyCoachInsight()
+                        }
                         else -> showCoachSheet = true
                     }
                 }
@@ -467,7 +498,7 @@ fun RunsApp(
                                             onNavigateToHabits = { navigateTab(RunsRoute.HABITS.route) },
                                             onNavigateToProtection = { navigateTab(RunsRoute.PROTECTION.route) },
                                             onApproveConfirmation = { item ->
-                                                guardWithPin("Aprovar alteração MCP") { viewModel.approveConfirmation(item) }
+                                                viewModel.rejectConfirmation(item)
                                             },
                                             onRejectConfirmation = viewModel::rejectConfirmation,
                                             onTriggerOneTapUpdate = {
@@ -502,6 +533,37 @@ fun RunsApp(
                                             onOpenPersistenceSettings = {
                                                 expandPersistenceTrigger++
                                                 navigateTab(RunsRoute.SETTINGS.route)
+                                            },
+                                            onStartVisualShield = ::requestStartVisualShield,
+                                            onTogglePauseVisualShield = { viewModel.togglePauseVisualShield(context) },
+                                            onStopVisualShield = {
+                                                guardCriticalDisable("Parar Escudo Visual IA") {
+                                                    viewModel.stopVisualShield(context)
+                                                }
+                                            },
+                                            onSetVisualScanInterval = viewModel::setVisualScanIntervalSeconds,
+                                            onTogglePinterestLinkBlock = { enabled ->
+                                                if (!enabled) {
+                                                    guardCriticalDisable("Desativar bloqueio de links no Pinterest") {
+                                                        viewModel.setPinterestLinkBlockEnabled(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setPinterestLinkBlockEnabled(true)
+                                                }
+                                            },
+                                            onToggleSettingsSelfProtect = { enabled ->
+                                                if (!enabled) {
+                                                    guardCriticalDisable("Desativar proteção dos Ajustes") {
+                                                        viewModel.setSettingsSelfProtectEnabled(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setSettingsSelfProtectEnabled(true)
+                                                }
+                                            },
+                                            onRequestTempSettingsUnlock = {
+                                                guardWithPin("Desbloquear página do Winners nos Ajustes") {
+                                                    viewModel.unlockSettingsTemporarily(5)
+                                                }
                                             }
                                         )
                                     }
@@ -577,12 +639,6 @@ fun RunsApp(
                                             onRequestRemovePin = {
                                                 guardCriticalDisable("Remover PIN de proteção") { viewModel.removePin() }
                                             },
-                                            onConnectMcp = viewModel::connectMcpServer,
-                                            onDisconnectMcp = viewModel::disconnectAndRevokeMcp,
-                                            onSyncMcpContext = viewModel::syncContextToCoach,
-                                            onToggleMcpPermission = viewModel::toggleMcpPermission,
-                                            onToggleMcpConfirmation = viewModel::toggleMcpConfirmationRequired,
-                                            onClearAuditLogs = viewModel::clearAuditLogs,
                                             onOpenUsageAccessSettings = ::openUsageAccessSettings,
                                             onOpenBrowserShieldSettings = ::openBrowserShieldSettings,
                                             onRequestDefaultAssistant = ::requestDefaultAssistant,
@@ -590,48 +646,29 @@ fun RunsApp(
                                             onOpenVpnSettings = ::openVpnSettings,
                                             onOpenBatterySettings = ::openBatterySettings,
                                             onRequestDeviceAdmin = ::requestDeviceAdmin,
-                                            onToggleMcpServer24h = { enabled ->
+                                            onToggleBackgroundProtection = { enabled ->
                                                 if (!enabled) {
-                                                    guardCriticalDisable("Desativar Coach 24h em 2º plano") {
-                                                        viewModel.setMcpServer24hEnabled(context, false)
+                                                    guardCriticalDisable("Desativar Proteção Winners 24h") {
+                                                        viewModel.setBackgroundProtectionEnabled(context, false)
                                                     }
                                                 } else {
-                                                    viewModel.setMcpServer24hEnabled(context, true)
+                                                    viewModel.setBackgroundProtectionEnabled(context, true)
                                                 }
                                             },
-                                            onCopyMcpEndpoint = {
-                                                viewModel.copyToClipboard(
-                                                    context = context,
-                                                    label = "Endpoint MCP Runs",
-                                                    text = state.mcpEndpointUrl,
-                                                    feedback = "Endpoint MCP copiado."
-                                                )
+                                            onToggleSettingsSelfProtect = { enabled ->
+                                                if (!enabled) {
+                                                    guardCriticalDisable("Desativar proteção dos Ajustes") {
+                                                        viewModel.setSettingsSelfProtectEnabled(false)
+                                                    }
+                                                } else {
+                                                    viewModel.setSettingsSelfProtectEnabled(true)
+                                                }
                                             },
-                                            onCopyMcpSecret = {
-                                                viewModel.copyToClipboard(
-                                                    context = context,
-                                                    label = "Chave MCP Runs",
-                                                    text = state.mcpBridgeSecret,
-                                                    feedback = "Chave do agente copiada."
-                                                )
+                                            onRequestTempSettingsUnlock = {
+                                                guardWithPin("Desbloquear página do Winners nos Ajustes") {
+                                                    viewModel.unlockSettingsTemporarily(5)
+                                                }
                                             },
-                                            onCopyMcpAgentLink = {
-                                                viewModel.copyToClipboard(
-                                                    context = context,
-                                                    label = "Link MCP Runs",
-                                                    text = state.mcpBridgeLink,
-                                                    feedback = "Link MCP copiado para instalar no agente."
-                                                )
-                                            },
-                                            onCopyMcpJsonConfig = {
-                                                viewModel.copyToClipboard(
-                                                    context = context,
-                                                    label = "Configuração JSON MCP",
-                                                    text = state.mcpJsonConfig,
-                                                    feedback = "Configuração JSON MCP copiada."
-                                                )
-                                            },
-                                            onRotateMcpSecret = { viewModel.rotateMcpBridgeSecret(context) },
                                             onToggleSleepScreenLock = { enabled ->
                                                 if (!enabled) {
                                                     guardCriticalDisable("Desativar bloqueio no Modo Sono") {
@@ -697,22 +734,14 @@ fun RunsApp(
 
                 if (showCoachSheet) {
                     CoachChatSheet(
-                        connection = state.coachConnection,
                         messages = state.coachMessages,
-                        isBusy = state.isMcpBusy,
+                        isBusy = state.isCoachBusy,
+                        streamingText = state.coachStreamingText,
+                        errorMessage = state.coachError,
                         mascotName = state.mascotName,
-                        mcpBridgeLink = state.mcpBridgeLink,
-                        mcpService24hRunning = state.mcpService24hRunning,
-                        onCopyMcpLink = {
-                            viewModel.copyToClipboard(
-                                context = context,
-                                label = "Link MCP Runs",
-                                text = state.mcpBridgeLink,
-                                feedback = "Link MCP copiado para instalar no agente."
-                            )
-                        },
                         onSendMessage = viewModel::sendMessageToCoach,
-                        onSyncContext = viewModel::syncContextToCoach,
+                        onRequestDailyInsight = viewModel::requestDailyCoachInsight,
+                        onDismissError = viewModel::clearCoachError,
                         onDismiss = { showCoachSheet = false }
                     )
                 }

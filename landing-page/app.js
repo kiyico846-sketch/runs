@@ -147,7 +147,7 @@
           id: String(r.id ?? r.tag_name),
           tagName: r.tag_name.trim(),
           versionLabel: normalizeVersion(r.tag_name),
-          name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Runs v${normalizeVersion(r.tag_name)}`,
+          name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : `Winners v${normalizeVersion(r.tag_name)}`,
           publishedAt: r.published_at || r.created_at || "",
           isPrerelease: Boolean(r.prerelease),
           notes: typeof r.body === "string" ? r.body.trim().slice(0, 4000) : "",
@@ -182,7 +182,7 @@
         id: `json-${rawVersion}`,
         tagName: rawVersion.startsWith("v") ? rawVersion : `v${rawVersion}`,
         versionLabel: normalizeVersion(rawVersion),
-        name: `Runs v${normalizeVersion(rawVersion)}`,
+        name: `Winners v${normalizeVersion(rawVersion)}`,
         publishedAt: payload.publishedAt || "",
         isPrerelease: false,
         notes: String(payload.notes || payload.changelog || "").trim().slice(0, 4000),
@@ -315,8 +315,8 @@
       }
       if (dlLabel) {
         dlLabel.textContent = hasApk
-          ? `Baixar Runs v${primary.versionLabel} (.apk)`
-          : `Abrir Runs v${primary.versionLabel}`;
+          ? `Baixar Winners v${primary.versionLabel} (.apk)`
+          : `Abrir Winners v${primary.versionLabel}`;
       }
       if (navDl) {
         navDl.setAttribute("href", targetUrl);

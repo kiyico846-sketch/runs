@@ -93,12 +93,12 @@ fun AuthScreen(
                 modifier = Modifier.padding(top = 18.dp)
             ) {
                 StatusPill(
-                    label = "Sync 24h & Coach MCP",
+                    label = "Winners 2.0 · Coach IA & Escudo Visual",
                     dotColor = Color.White,
                     containerColor = Color.White.copy(alpha = 0.16f)
                 )
                 Text(
-                    text = "Runs",
+                    text = "Winners",
                     style = MaterialTheme.typography.displayLarge.copy(
                         fontSize = 44.sp,
                         fontWeight = FontWeight.Bold
@@ -106,7 +106,7 @@ fun AuthScreen(
                     color = Color.White
                 )
                 Text(
-                    text = "Seu escudo de foco, hábitos e Coach 24h sincronizados com segurança na nuvem.",
+                    text = "O teu escudo inteligente de foco, hábitos e proteção visual com IA integrada.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center,

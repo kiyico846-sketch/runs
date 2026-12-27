@@ -1,6 +1,6 @@
 {
-  "name": "Runs",
-  "description": "Companheiro digital estilo OpenBot/GrokBot com proteção DNS local (VpnService), hábitos, foco, progresso e coach externo via MCP.",
+  "name": "Winners",
+  "description": "Companheiro de foco e proteção digital com Coach IA nativo (Gemini), escudo visual por IA, bloqueio DNS local, bloqueio de links no Pinterest e proteção contra desativação.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
