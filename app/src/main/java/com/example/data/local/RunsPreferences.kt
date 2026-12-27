@@ -74,6 +74,8 @@ class RunsPreferences(private val context: Context) {
         val PROTECT_A11Y_ARMED = booleanPreferencesKey("protect_a11y_armed")
         val PROTECT_OVERLAY_ARMED = booleanPreferencesKey("protect_overlay_armed")
         val PROTECT_ADMIN_ARMED = booleanPreferencesKey("protect_admin_armed")
+        val PROACTIVE_MASCOT_ENABLED = booleanPreferencesKey("proactive_mascot_enabled")
+        val MASCOT_MUTE_UNTIL_MS = longPreferencesKey("mascot_mute_until_ms")
     }
 
     val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
@@ -115,6 +117,8 @@ class RunsPreferences(private val context: Context) {
     val pinterestLinkBlockEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.PINTEREST_LINK_BLOCK_ENABLED] ?: true }
     val settingsSelfProtectEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.SETTINGS_SELF_PROTECT_ENABLED] ?: true }
     val tempSettingsUnlockUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] ?: 0L }
+    val proactiveMascotEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.PROACTIVE_MASCOT_ENABLED] ?: true }
+    val mascotMuteUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.MASCOT_MUTE_UNTIL_MS] ?: 0L }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -190,6 +194,22 @@ class RunsPreferences(private val context: Context) {
 
     suspend fun getTempSettingsUnlockUntilMsSnapshot(): Long {
         return context.runsDataStore.data.first()[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] ?: 0L
+    }
+
+    suspend fun setProactiveMascotEnabled(enabled: Boolean) {
+        context.runsDataStore.edit { it[Keys.PROACTIVE_MASCOT_ENABLED] = enabled }
+    }
+
+    suspend fun isProactiveMascotEnabledSnapshot(): Boolean {
+        return context.runsDataStore.data.first()[Keys.PROACTIVE_MASCOT_ENABLED] ?: true
+    }
+
+    suspend fun setMascotMuteUntilMs(epochMs: Long) {
+        context.runsDataStore.edit { it[Keys.MASCOT_MUTE_UNTIL_MS] = epochMs }
+    }
+
+    suspend fun getMascotMuteUntilMsSnapshot(): Long {
+        return context.runsDataStore.data.first()[Keys.MASCOT_MUTE_UNTIL_MS] ?: 0L
     }
 
     suspend fun setArmedProtections(a11y: Boolean? = null, overlay: Boolean? = null, admin: Boolean? = null) {

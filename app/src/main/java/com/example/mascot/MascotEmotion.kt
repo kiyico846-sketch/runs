@@ -78,7 +78,7 @@ enum class MascotEmotion(
     FALANDO(
         labelPt = "Falando",
         shapeLabelPt = "Cápsula",
-        defaultMessage = "Recebi uma orientação nova do seu coach MCP.",
+        defaultMessage = "Recebi uma orientação nova do seu Coach IA.",
         shape = MascotShape.SQUIRCLE,
         bodyColor = RunsIndigo,
         eyeColor = MascotEyeWhite,
@@ -183,8 +183,8 @@ fun aimoContrastEyeColor(bodyColor: Color): Color {
 }
 
 /**
- * Máquina de estados local do mascote Runs.
- * Funciona 100% offline sem chamadas de API.
+ * Máquina de estados local da mascote Winners.
+ * Funciona 100% offline para transições instantâneas.
  */
 object MascotStateMachine {
     fun emotionForEvent(event: String): MascotEmotion {
@@ -196,7 +196,7 @@ object MascotStateMachine {
             "FOCUS_STARTED" -> MascotEmotion.OUVINDO
             "BEDTIME_STARTED" -> MascotEmotion.DORMINDO
             "COACH_MESSAGE_RECEIVED" -> MascotEmotion.FALANDO
-            "MCP_SYNCING" -> MascotEmotion.PENSANDO
+            "AI_THINKING", "MCP_SYNCING" -> MascotEmotion.PENSANDO
             "TAMPER_DETECTED", "LIMIT_EXCEEDED" -> MascotEmotion.ALERTA
             "INTERACTION_TAP" -> MascotEmotion.CURIOSO
             else -> MascotEmotion.FELIZ

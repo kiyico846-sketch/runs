@@ -45,6 +45,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -62,10 +66,13 @@ class FloatingMascotOverlayService : Service() {
 
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
+    private var mascotRow: LinearLayout? = null
     private var mascotView: FloatingRunsView? = null
     private var bubbleView: TextView? = null
+    private var quickPanel: QuickCoachOverlayPanel? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
+    private val overlayScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable { fadeOutAndHide() }
     private val hideBubbleRunnable = Runnable { hideBubbleOnly() }
@@ -76,6 +83,7 @@ class FloatingMascotOverlayService : Service() {
     private var autoHideEnabled: Boolean = true
     private var autoHideSeconds: Int = 8
     private var isHidden: Boolean = false
+    private var isQuickPanelOpen: Boolean = false
     private var bubbleOnLeft: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -126,6 +134,38 @@ class FloatingMascotOverlayService : Service() {
                 wakeIfHidden = true
             )
             return START_STICKY
+        }
+
+        if (action == ACTION_OPEN_QUICK_COACH) {
+            val fgPkg = intent.getStringExtra(EXTRA_FOREGROUND_PKG)
+            if (isRunning && rootContainer != null) {
+                openQuickCoachPanel(fgPkg)
+                return START_STICKY
+            }
+            startForegroundCompat()
+            if (!Settings.canDrawOverlays(this)) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            currentSizeDp = sizeDp
+            currentEmotionKey = emotionKey
+            currentStyleKey = styleKey
+            attachOverlay(
+                sizeDp = sizeDp,
+                emotionKey = emotionKey,
+                styleKey = styleKey,
+                expressionKey = expressionKey ?: MascotExpression.WAVE.key,
+                message = message ?: "Como posso ajudar agora?"
+            )
+            isRunning = rootContainer != null
+            if (isRunning) {
+                openQuickCoachPanel(fgPkg)
+                return START_STICKY
+            }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         // Satisfy Android O+ startForegroundService() contract before any early return.
@@ -248,6 +288,13 @@ class FloatingMascotOverlayService : Service() {
         layoutParams = params
 
         val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val mRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
@@ -281,24 +328,49 @@ class FloatingMascotOverlayService : Service() {
             }
             setOnClickListener {
                 hideBubbleOnly()
-                openMainApp()
+                openQuickCoachPanel(null)
             }
         }
 
         bubbleOnLeft = false
-        container.addView(mView)
-        container.addView(bView)
+        mRow.addView(mView)
+        mRow.addView(bView)
+        container.addView(mRow)
+
+        val panel = QuickCoachOverlayPanel(
+            context = this,
+            scope = overlayScope,
+            onReaction = { emo, expr ->
+                currentEmotionKey = emo
+                mascotView?.updateState(emo, currentStyleKey, MascotExpression.fromKey(expr))
+                updateBubbleStyle(emo)
+            },
+            onOpenFullApp = {
+                closeQuickCoachPanel()
+                openMainApp()
+            },
+            onClose = {
+                closeQuickCoachPanel()
+            }
+        )
+        (panel.rootView.layoutParams as? LinearLayout.LayoutParams)?.topMargin = (8 * density).toInt()
+        panel.rootView.visibility = View.GONE
+        container.addView(panel.rootView)
 
         rootContainer = container
+        mascotRow = mRow
         mascotView = mView
         bubbleView = bView
+        quickPanel = panel
         updateBubbleStyle(emotionKey)
 
         val added = runCatching { wm.addView(container, params) }.isSuccess
         if (!added) {
             rootContainer = null
+            mascotRow = null
             mascotView = null
             bubbleView = null
+            quickPanel = null
             return
         }
 
@@ -341,15 +413,23 @@ class FloatingMascotOverlayService : Service() {
                     if (!moved) {
                         v.performClick()
                         mascotView?.triggerExpression(MascotExpression.SMILE)
-                        openMainApp()
+                        if (isQuickPanelOpen) {
+                            closeQuickCoachPanel()
+                        } else {
+                            openQuickCoachPanel(null)
+                        }
                     } else {
                         syncBubbleSide()
                     }
-                    scheduleAutoHide(hasMessage = bubbleView?.visibility == View.VISIBLE)
+                    if (!isQuickPanelOpen) {
+                        scheduleAutoHide(hasMessage = bubbleView?.visibility == View.VISIBLE)
+                    }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    scheduleAutoHide(hasMessage = bubbleView?.visibility == View.VISIBLE)
+                    if (!isQuickPanelOpen) {
+                        scheduleAutoHide(hasMessage = bubbleView?.visibility == View.VISIBLE)
+                    }
                     false
                 }
                 else -> false
@@ -357,8 +437,60 @@ class FloatingMascotOverlayService : Service() {
         }
     }
 
+    private fun openQuickCoachPanel(foregroundPkg: String?) {
+        val container = rootContainer ?: return
+        val params = layoutParams ?: return
+        val panel = quickPanel ?: return
+        mainHandler.removeCallbacks(autoHideRunnable)
+        hideBubbleOnly()
+
+        isQuickPanelOpen = true
+        isHidden = false
+        container.visibility = View.VISIBLE
+        container.alpha = 1f
+        container.scaleX = 1f
+        container.scaleY = 1f
+        mascotView?.resumeAnimation()
+
+        // Habilita foco/teclado apenas enquanto o mini-painel está aberto sobre a app atual.
+        val density = resources.displayMetrics.density
+        params.flags = (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) and
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        params.x = (14 * density).toInt()
+        params.y = (84 * density).toInt()
+        runCatching { windowManager?.updateViewLayout(container, params) }
+
+        panel.prepareForOpen(foregroundPkg, currentEmotionKey)
+        panel.rootView.visibility = View.VISIBLE
+        panel.rootView.alpha = 0f
+        panel.rootView.scaleY = 0.92f
+        panel.rootView.animate()
+            .alpha(1f)
+            .scaleY(1f)
+            .setDuration(200L)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
+    }
+
+    private fun closeQuickCoachPanel() {
+        val container = rootContainer ?: return
+        val params = layoutParams ?: return
+        val panel = quickPanel ?: return
+        if (!isQuickPanelOpen) return
+        panel.hideKeyboard()
+        isQuickPanelOpen = false
+        panel.rootView.visibility = View.GONE
+
+        // Restaura imediatamente FLAG_NOT_FOCUSABLE para não interferir com o ecrã subjacente.
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        runCatching { windowManager?.updateViewLayout(container, params) }
+        scheduleAutoHide(hasMessage = false)
+    }
+
     private fun syncBubbleSide() {
         val container = rootContainer ?: return
+        val mRow = mascotRow ?: return
         val mView = mascotView ?: return
         val bView = bubbleView ?: return
         val params = layoutParams ?: return
@@ -366,13 +498,13 @@ class FloatingMascotOverlayService : Service() {
         val shouldBeLeft = params.x > (screenW / 2 - (mView.width.coerceAtLeast(1) / 2))
         if (shouldBeLeft != bubbleOnLeft) {
             bubbleOnLeft = shouldBeLeft
-            container.removeAllViews()
+            mRow.removeAllViews()
             if (bubbleOnLeft) {
-                container.addView(bView)
-                container.addView(mView)
+                mRow.addView(bView)
+                mRow.addView(mView)
             } else {
-                container.addView(mView)
-                container.addView(bView)
+                mRow.addView(mView)
+                mRow.addView(bView)
             }
             runCatching { windowManager?.updateViewLayout(container, params) }
         }
@@ -462,7 +594,7 @@ class FloatingMascotOverlayService : Service() {
 
     private fun scheduleAutoHide(hasMessage: Boolean) {
         mainHandler.removeCallbacks(autoHideRunnable)
-        if (!autoHideEnabled) return
+        if (!autoHideEnabled || isQuickPanelOpen) return
         val delaySec = if (hasMessage) maxOf(autoHideSeconds, 6) else autoHideSeconds
         mainHandler.postDelayed(autoHideRunnable, delaySec * 1000L)
     }
@@ -470,7 +602,7 @@ class FloatingMascotOverlayService : Service() {
     private fun fadeOutAndHide() {
         val container = rootContainer ?: return
         val params = layoutParams ?: return
-        if (isHidden) return
+        if (isHidden || isQuickPanelOpen) return
 
         mainHandler.removeCallbacks(hideBubbleRunnable)
         container.animate().cancel()
@@ -522,12 +654,16 @@ class FloatingMascotOverlayService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        isQuickPanelOpen = false
+        overlayScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         mascotView?.stopAnimation()
         rootContainer?.let { runCatching { windowManager?.removeView(it) } }
         rootContainer = null
+        mascotRow = null
         mascotView = null
         bubbleView = null
+        quickPanel = null
         super.onDestroy()
     }
 
@@ -1060,6 +1196,7 @@ class FloatingMascotOverlayService : Service() {
         const val ACTION_START = "com.example.mascot.START_OVERLAY"
         const val ACTION_UPDATE = "com.example.mascot.UPDATE_OVERLAY"
         const val ACTION_WAKE = "com.example.mascot.WAKE_OVERLAY"
+        const val ACTION_OPEN_QUICK_COACH = "com.example.mascot.OPEN_QUICK_COACH"
         const val ACTION_STOP = "com.example.mascot.STOP_OVERLAY"
         const val EXTRA_SIZE_DP = "extra_size_dp"
         const val EXTRA_EMOTION = "extra_emotion"
@@ -1068,6 +1205,7 @@ class FloatingMascotOverlayService : Service() {
         const val EXTRA_MESSAGE = "extra_message"
         const val EXTRA_AUTO_HIDE_ENABLED = "extra_auto_hide_enabled"
         const val EXTRA_AUTO_HIDE_SECONDS = "extra_auto_hide_seconds"
+        const val EXTRA_FOREGROUND_PKG = "extra_foreground_pkg"
 
         @Volatile
         var isRunning: Boolean = false
@@ -1150,6 +1288,24 @@ class FloatingMascotOverlayService : Service() {
                 if (autoHideSeconds != null) putExtra(EXTRA_AUTO_HIDE_SECONDS, autoHideSeconds)
             }
             runCatching { context.startService(intent) }
+        }
+
+        fun openQuickCoach(context: Context, foregroundPkg: String? = null) {
+            val intent = Intent(context, FloatingMascotOverlayService::class.java).apply {
+                action = ACTION_OPEN_QUICK_COACH
+                if (!foregroundPkg.isNullOrBlank()) putExtra(EXTRA_FOREGROUND_PKG, foregroundPkg)
+            }
+            if (isRunning) {
+                runCatching { context.startService(intent) }
+                return
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
         }
 
         fun stop(context: Context) {

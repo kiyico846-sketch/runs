@@ -62,6 +62,9 @@ fun SettingsScreen(
     onOpenBatterySettings: () -> Unit,
     onRequestDeviceAdmin: () -> Unit,
     onToggleBackgroundProtection: (Boolean) -> Unit,
+    onToggleProactiveMascot: (Boolean) -> Unit = {},
+    onMuteMascotOneHour: () -> Unit = {},
+    onClearMascotMute: () -> Unit = {},
     onToggleSettingsSelfProtect: (Boolean) -> Unit = {},
     onRequestTempSettingsUnlock: () -> Unit = {},
     onToggleSleepScreenLock: (Boolean) -> Unit,
@@ -76,8 +79,7 @@ fun SettingsScreen(
     onUpdateMascotName: (String) -> Unit,
     onUpdateDailyFocusGoal: (Int) -> Unit,
     onReopenOnboarding: () -> Unit,
-    onOpenPrivacySummary: () -> Unit,
-    onOpenLandingPage: () -> Unit
+    onOpenPrivacySummary: () -> Unit
 ) {
     val haptics = rememberRunsHaptics()
     val listState = rememberLazyListState()
@@ -425,7 +427,7 @@ fun SettingsScreen(
                 CollapsibleHeaderRow(
                     icon = RunsSymbols.SmileArc,
                     badgeColor = Color(0xFF0FB5B0),
-                    title = "Explorar 11 emoções e formas",
+                    title = "Mudar mascote",
                     subtitle = "${state.mascotEmotion.labelPt} · ${state.mascotEmotion.shapeLabelPt}",
                     expanded = showMascotPicker,
                     onClick = { showMascotPicker = !showMascotPicker }
@@ -520,6 +522,70 @@ fun SettingsScreen(
                                     valueRange = 4f..30f,
                                     modifier = Modifier.testTag("overlay_auto_hide_seconds_slider")
                                 )
+                            }
+                        }
+
+                        HorizontalDivider(color = RunsTheme.colors.border)
+
+                        val isMutedNow = state.mascotMuteUntilMs > System.currentTimeMillis()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "Mascote proativa (modo ativo)",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = if (isMutedNow) {
+                                        "Silenciada temporariamente · toca em Reativar para retomar check-ins."
+                                    } else {
+                                        "Check-ins frequentes, humor em apps de risco e avisos de limite/madrugada."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = state.proactiveMascotEnabled,
+                                onCheckedChange = { enabled ->
+                                    haptics.tick()
+                                    onToggleProactiveMascot(enabled)
+                                },
+                                modifier = Modifier.testTag("proactive_mascot_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (isMutedNow) {
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onClearMascotMute()
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mascot_unmute_button")
+                                ) {
+                                    Text("Reativar agora")
+                                }
+                            } else if (state.proactiveMascotEnabled) {
+                                TextButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onMuteMascotOneHour()
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mascot_mute_1h_button")
+                                ) {
+                                    Text("Silenciar 1 hora")
+                                }
                             }
                         }
                     }
@@ -848,43 +914,6 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                    }
-
-                    InsetDivider()
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable {
-                                haptics.tick()
-                                onOpenLandingPage()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("settings_visit_landing_page_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        SettingsIconBadge(RunsSymbols.GlobeLine, Color(0xFF0A84FF))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_visit_landing_page),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_visit_landing_page_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                        Icon(
-                            imageVector = RunsSymbols.ChevronRight,
-                            contentDescription = null,
-                            tint = RunsTheme.colors.textTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
             }

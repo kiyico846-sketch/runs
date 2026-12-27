@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.data.cloud.CloudStreamState
 import com.example.data.cloud.CloudSyncBundle
+import com.example.data.cloud.CloudSyncGateway
 import com.example.data.cloud.FocusSessionDoc
 import com.example.data.cloud.GoalDoc
 import com.example.data.cloud.HabitDoc
@@ -22,13 +23,13 @@ import java.util.Calendar
 class RunsRepository(
     private val db: RunsDatabase,
     private val prefs: RunsPreferences,
-    private val cloud: RunsCloudRepository? = null
+    private val cloud: CloudSyncGateway? = null
 ) {
     private val protectionDao = db.protectionDao()
     private val disciplineDao = db.disciplineDao()
     private val mascotCoachDao = db.mascotAndCoachDao()
     private val realtimeSyncJobs = mutableListOf<Job>()
-    private val activeCloud: RunsCloudRepository?
+    private val activeCloud: CloudSyncGateway?
         get() = cloud?.takeIf { it.isAuthenticated() }
 
     /**

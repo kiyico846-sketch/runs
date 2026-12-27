@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.RunsApplication
+import com.example.ai.ProactiveMascotEngine
 import com.example.data.local.ScreenScheduleEntity
 import com.example.mascot.FloatingMascotOverlayService
 import com.example.mascot.MascotExpression
@@ -49,6 +50,9 @@ class RunsCoachBackgroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sleepMonitorJob: Job? = null
     private var tamperWatchdogJob: Job? = null
+    private var proactiveMascotJob: Job? = null
+    @Volatile
+    private var isInSleepWindowNow: Boolean = false
     private var lastShieldLaunchMs = 0L
     private var lastTamperAlertMs = 0L
 
@@ -72,6 +76,7 @@ class RunsCoachBackgroundService : Service() {
         val app = applicationContext as RunsApplication
         startBedtimeMonitorLoop(app)
         startTamperWatchdogLoop(app)
+        startProactiveMascotLoop(app)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,8 +91,25 @@ class RunsCoachBackgroundService : Service() {
         _isRunning.value = false
         sleepMonitorJob?.cancel()
         tamperWatchdogJob?.cancel()
+        proactiveMascotJob?.cancel()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun startProactiveMascotLoop(app: RunsApplication) {
+        proactiveMascotJob?.cancel()
+        proactiveMascotJob = scope.launch {
+            delay(20_000L)
+            while (isActive) {
+                runCatching {
+                    ProactiveMascotEngine.evaluateTick(
+                        context = this@RunsCoachBackgroundService,
+                        inSleepMode = isInSleepWindowNow
+                    )
+                }
+                delay(50_000L)
+            }
+        }
     }
 
     /**
@@ -149,7 +171,9 @@ class RunsCoachBackgroundService : Service() {
                 runCatching {
                     val activeSchedules = app.repository.getActiveSchedulesSnapshot()
                     val bedtime = activeSchedules.firstOrNull { it.mode == "BEDTIME" && it.isEnabled }
-                    if (bedtime != null && isInsideWindow(bedtime)) {
+                    val insideSleep = bedtime != null && isInsideWindow(bedtime)
+                    isInSleepWindowNow = insideSleep
+                    if (insideSleep && bedtime != null) {
                         enforceSleepWindow(app, bedtime)
                     } else {
                         checkAppLimitsFallback(app)

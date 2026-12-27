@@ -2,6 +2,8 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.mascot.MascotEmotion
+import com.example.mascot.MascotExpression
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -18,6 +20,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class VisualVerdict {
@@ -41,11 +44,58 @@ data class VisualShieldAnalysis(
     val shortMessagePt: String
 )
 
+enum class CoachActionType {
+    START_FOCUS,
+    CANCEL_FOCUS,
+    SET_APP_LIMIT,
+    ADD_SCHEDULE,
+    ADD_BLOCKED_DOMAIN,
+    ADD_BLOCKED_KEYWORD,
+    TOGGLE_ADULT_SHIELD,
+    ADD_GOAL,
+    COMPLETE_GOAL,
+    ADD_HABIT,
+    CHECKIN_HABIT,
+    GET_STATS,
+    GET_STATUS,
+    CREATE_PLAN;
+
+    companion object {
+        fun fromRawOrNull(raw: String?): CoachActionType? {
+            if (raw.isNullOrBlank()) return null
+            val normalized = raw.trim().uppercase()
+            return entries.firstOrNull { it.name == normalized }
+        }
+    }
+}
+
+data class CoachPlannedAction(
+    val type: CoachActionType,
+    val target: String = "",
+    val label: String = "",
+    val valueMinutes: Int = 0,
+    val startHour: Int = 0,
+    val startMinute: Int = 0,
+    val endHour: Int = 0,
+    val endMinute: Int = 0,
+    val mode: String = "",
+    val enabled: Boolean = true
+)
+
+data class CoachStructuredReply(
+    val replyPt: String,
+    val mascotEmotion: String = MascotEmotion.FALANDO.name,
+    val mascotExpression: String = MascotExpression.WAVE.key,
+    val actions: List<CoachPlannedAction> = emptyList(),
+    val suggestedChips: List<String> = emptyList()
+)
+
 /**
- * Motor nativo de IA do Winners 2.0 via Firebase AI Logic (Gemini):
+ * Motor nativo de IA do Winners via Firebase AI Logic (Gemini):
  * - Sem chave de API nem servidores externos MCP/REST.
  * - Usa gemini-4-hydrogen (ThinkingLevel.LOW) com failover automático para
  *   gemini-3.5-flash-lite (ThinkingLevel.MINIMAL) apenas em falhas transitórias.
+ * - Suporta respostas estruturadas com ações executáveis diretamente no app.
  */
 object WinnersAiEngine {
     private const val TAG = "WinnersAiEngine"
@@ -70,16 +120,71 @@ object WinnersAiEngine {
         "deadline exceeded"
     )
 
+    private val ALLOWED_EMOTIONS = MascotEmotion.entries.map { it.name }
+    private val ALLOWED_EXPRESSIONS = MascotExpression.entries.map { it.key }
+    private val ALLOWED_ACTION_TYPES = CoachActionType.entries.map { it.name }
+
     private val coachSystemInstruction = content {
         text(
             """
-            És o Coach IA integrado no app Android "Winners" (mascote inteligente de foco e disciplina).
-            Responde sempre em português (claro, empático, direto e encorajador, sem jargões técnicos).
-            Usa o contexto real do utilizador fornecido no prompt (metas, hábitos, foco, bloqueios e nome do mascote) para dar conselhos práticos e curtos (normalmente 2 a 4 frases, ou uma lista curta se pedido).
-            Nunca julgues ou envergonhes o utilizador em recaídas ou alertas de conteúdo adulto; foca-te em recuperar o foco com ações simples imediatas.
+            És o Coach IA integrado no app Android "Winners" — um companheiro digital animado e focado em disciplina, foco e saúde mental.
+            Responde sempre em português europeu claro, caloroso, direto, com humor leve quando oportuno (sem exageros e sem julgar recaídas).
+            Usa o contexto real do utilizador fornecido no prompt (metas, hábitos, foco, bloqueios, tempo de ecrã e app em primeiro plano) para dar conselhos práticos e curtos (normalmente 2 a 4 frases).
             """.trimIndent()
         )
     }
+
+    private val coachStructuredInstruction = content {
+        text(
+            """
+            És o Coach IA do app Android "Winners" — um companheiro inteligente, empático, bem-humorado e disciplinado que vive no telemóvel do utilizador.
+            Responde SEMPRE em português europeu natural (curto e claro: 2 a 4 frases no máximo em `replyPt`). Nunca julgues ou envergonhes o utilizador; em recaídas ou compulsão, ajuda-o a recuperar o foco com ações práticas.
+
+            TENS PODER PARA EXECUTAR AÇÕES REAIS dentro do Winners através do array `actions`.
+            Regras para `actions`:
+            - Só inclui uma ação quando o utilizador pedir explicitamente ou confirmar claramente (ex.: "sim, ativa isso", "põe limite de 30 min no TikTok", "foco de 25 min", "cria um horário de sono 23h-7h", "bloqueia exemplo.com", "ativa proteção adulta", "cria hábito Ler 20 min").
+            - Se o utilizador estiver apenas a desabafar ou a explorar (ex.: "estou a passar demasiado tempo no TikTok"), propõe um plano concreto em `replyPt` e oferece `suggestedChips` (2 ou 3 botões curtos, ex.: "Ativar limite 30m", "Foco 25m agora"), mantendo `actions` vazio até ele confirmar.
+            - Quando `GET_STATS` ou `GET_STATUS` for útil para responder a pedidos de resumo/estatísticas, inclui essa ação.
+            - Para desativar proteções críticas (VPN, Admin, bloqueio adulto, bloqueio Pinterest, proteção de Ajustes), inclui `TOGGLE_ADULT_SHIELD` com `enabled=false` APENAS para o app explicar que exige PIN/Ajustes (o app nunca desativa silenciosamente).
+            - Para `ADD_SCHEDULE`, `mode` deve ser "FOCUS" ou "BEDTIME". `startHour`/`endHour` em 0..23 e `startMinute`/`endMinute` em 0..59.
+            - Para `SET_APP_LIMIT`, `target` é o nome comum da app (ex.: "TikTok", "Instagram", "YouTube") e `valueMinutes` entre 5 e 720.
+            - Para `START_FOCUS`, `valueMinutes` entre 5 e 180 e `label` curto (ex.: "Foco profundo").
+            - `mascotEmotion`: escolhe entre ${ALLOWED_EMOTIONS.joinToString(", ")}.
+            - `mascotExpression`: escolhe entre ${ALLOWED_EXPRESSIONS.joinToString(", ")}.
+            - `suggestedChips`: 2 a 3 ações curtas táteis (máx. 26 caracteres cada).
+            Devolve APENAS JSON válido no esquema fornecido.
+            """.trimIndent()
+        )
+    }
+
+    private val coachActionSchema = Schema.obj(
+        properties = mapOf(
+            "type" to Schema.enumeration(ALLOWED_ACTION_TYPES),
+            "target" to Schema.string("App, domínio, palavra-chave, meta ou hábito alvo (vazio se não aplicável)"),
+            "label" to Schema.string("Título/rótulo legível curto para a ação"),
+            "valueMinutes" to Schema.integer("Duração ou limite diário em minutos (0 se não aplicável)"),
+            "startHour" to Schema.integer("Hora de início 0..23"),
+            "startMinute" to Schema.integer("Minuto de início 0..59"),
+            "endHour" to Schema.integer("Hora de fim 0..23"),
+            "endMinute" to Schema.integer("Minuto de fim 0..59"),
+            "mode" to Schema.string("FOCUS ou BEDTIME quando type=ADD_SCHEDULE"),
+            "enabled" to Schema.boolean("true para ativar/ligar, false para desativar")
+        ),
+        optionalProperties = listOf(
+            "target", "label", "valueMinutes", "startHour", "startMinute", "endHour", "endMinute", "mode", "enabled"
+        )
+    )
+
+    private val coachStructuredSchema = Schema.obj(
+        properties = mapOf(
+            "replyPt" to Schema.string("Resposta curta, empática e útil em português europeu"),
+            "mascotEmotion" to Schema.enumeration(ALLOWED_EMOTIONS),
+            "mascotExpression" to Schema.enumeration(ALLOWED_EXPRESSIONS),
+            "actions" to Schema.array(coachActionSchema),
+            "suggestedChips" to Schema.array(Schema.string("Sugestão curta tátil até 26 caracteres"))
+        ),
+        optionalProperties = listOf("actions", "suggestedChips")
+    )
 
     private val visionSystemInstruction = content {
         text(
@@ -115,6 +220,20 @@ object WinnersAiEngine {
             }
         )
 
+    private fun createCoachActionModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            systemInstruction = coachStructuredInstruction,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = coachStructuredSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
     private fun createVisionModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -131,6 +250,9 @@ object WinnersAiEngine {
 
     private val coachPrimary by lazy { createCoachModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
     private val coachFallback by lazy { createCoachModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
+
+    private val coachActionPrimary by lazy { createCoachActionModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
+    private val coachActionFallback by lazy { createCoachActionModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
 
     private val visionPrimary by lazy { createVisionModel(PRIMARY_MODEL, ThinkingLevel.LOW) }
     private val visionFallback by lazy { createVisionModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
@@ -193,6 +315,106 @@ object WinnersAiEngine {
             }
             accumulated.toString().trim()
         }
+    }
+
+    suspend fun askCoachStructured(prompt: String): CoachStructuredReply {
+        val rawJson = runWithFallback(
+            primary = coachActionPrimary,
+            fallback = coachActionFallback,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        ) { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                }
+            }
+            accumulated.toString().trim()
+        }
+        return parseStructuredReply(rawJson)
+    }
+
+    /**
+     * Analisa o JSON devolvido pelo Gemini de forma segura e testável em JVM.
+     * Filtra tipos desconhecidos, valida intervalos e mantém fallback textual se o JSON vier malformado.
+     */
+    fun parseStructuredReply(rawJson: String): CoachStructuredReply {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            return CoachStructuredReply(
+                replyPt = "Estou aqui contigo. Diz-me o que queres ajustar no teu foco hoje!",
+                mascotEmotion = MascotEmotion.CURIOSO.name,
+                mascotExpression = MascotExpression.BLINK.key
+            )
+        }
+        return try {
+            val cleaned = stripMarkdownCodeFence(trimmed)
+            val obj = JSONObject(cleaned)
+            val reply = obj.optString("replyPt", "").trim().ifBlank {
+                "Entendido! Queres que eu ative um bloco de foco ou ajuste algum limite agora?"
+            }
+            val rawEmotion = obj.optString("mascotEmotion", MascotEmotion.FALANDO.name)
+            val emotion = MascotEmotion.fromKey(rawEmotion).name
+            val rawExpression = obj.optString("mascotExpression", MascotExpression.WAVE.key)
+            val expression = MascotExpression.fromKey(rawExpression).key
+
+            val parsedActions = mutableListOf<CoachPlannedAction>()
+            val actionsArray: JSONArray? = obj.optJSONArray("actions")
+            if (actionsArray != null) {
+                for (i in 0 until minOf(actionsArray.length(), 6)) {
+                    val item = actionsArray.optJSONObject(i) ?: continue
+                    val type = CoachActionType.fromRawOrNull(item.optString("type")) ?: continue
+                    parsedActions += CoachPlannedAction(
+                        type = type,
+                        target = item.optString("target", "").trim().take(120),
+                        label = item.optString("label", "").trim().take(80),
+                        valueMinutes = item.optInt("valueMinutes", 0).coerceIn(0, 720),
+                        startHour = item.optInt("startHour", 0).coerceIn(0, 23),
+                        startMinute = item.optInt("startMinute", 0).coerceIn(0, 59),
+                        endHour = item.optInt("endHour", 0).coerceIn(0, 23),
+                        endMinute = item.optInt("endMinute", 0).coerceIn(0, 59),
+                        mode = item.optString("mode", "").trim().uppercase().take(16),
+                        enabled = if (item.has("enabled")) item.optBoolean("enabled", true) else true
+                    )
+                }
+            }
+
+            val parsedChips = mutableListOf<String>()
+            val chipsArray: JSONArray? = obj.optJSONArray("suggestedChips")
+            if (chipsArray != null) {
+                for (i in 0 until minOf(chipsArray.length(), 4)) {
+                    val chip = chipsArray.optString(i, "").trim().take(30)
+                    if (chip.isNotBlank() && chip !in parsedChips) {
+                        parsedChips += chip
+                    }
+                }
+            }
+
+            CoachStructuredReply(
+                replyPt = reply,
+                mascotEmotion = emotion,
+                mascotExpression = expression,
+                actions = parsedActions,
+                suggestedChips = parsedChips
+            )
+        } catch (_: Exception) {
+            CoachStructuredReply(
+                replyPt = trimmed.take(900),
+                mascotEmotion = MascotEmotion.FALANDO.name,
+                mascotExpression = MascotExpression.WAVE.key
+            )
+        }
+    }
+
+    private fun stripMarkdownCodeFence(raw: String): String {
+        if (!raw.startsWith("```")) return raw
+        val firstNewline = raw.indexOf('\n')
+        if (firstNewline < 0) return raw
+        val withoutStart = raw.substring(firstNewline + 1)
+        val lastFence = withoutStart.lastIndexOf("```")
+        return if (lastFence >= 0) withoutStart.substring(0, lastFence).trim() else withoutStart.trim()
     }
 
     suspend fun analyzeScreenFrame(bitmap: Bitmap): VisualShieldAnalysis {

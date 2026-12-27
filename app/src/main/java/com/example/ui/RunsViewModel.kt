@@ -9,6 +9,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.RunsApplication
+import com.example.ai.ExecutedCoachAction
+import com.example.ai.UsagePatternAnalyzer
+import com.example.ai.WinnersActionEngine
 import com.example.ai.WinnersAiEngine
 import com.example.assistant.RunsAssistantHelper
 import com.example.data.local.*
@@ -140,6 +143,10 @@ data class RunsUiState(
     val isCoachBusy: Boolean = false,
     val coachStreamingText: String = "",
     val coachError: String? = null,
+    val executedCoachActions: List<ExecutedCoachAction> = emptyList(),
+    val coachSuggestedChips: List<String> = emptyList(),
+    val proactiveMascotEnabled: Boolean = true,
+    val mascotMuteUntilMs: Long = 0L,
     val accountEmail: String = "",
     val isLocalMode: Boolean = false,
     val backgroundProtectionEnabled: Boolean = true,
@@ -291,6 +298,22 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                         mascotVisualStyle = style,
                         overlayAutoHideEnabled = autoHide,
                         overlayAutoHideSeconds = hideSec
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                prefs.proactiveMascotEnabled,
+                prefs.mascotMuteUntilMs
+            ) { enabled, muteUntil ->
+                enabled to muteUntil
+            }.collect { (enabled, muteUntil) ->
+                _uiState.update {
+                    it.copy(
+                        proactiveMascotEnabled = enabled,
+                        mascotMuteUntilMs = muteUntil
                     )
                 }
             }
@@ -1624,43 +1647,23 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestDailyCoachInsight() {
         if (_isCoachBusy.value) return
-        sendPromptToNativeCoach(
+        sendStructuredPromptToCoach(
             userVisibleText = "Faz-me um resumo rápido do meu foco hoje e dá-me 1 dica prática.",
-            prompt = """
-                Contexto atual do utilizador no Winners:
-                ${buildCoachContextSummary()}
-
-                Faz um resumo motivador e objetivo do dia do utilizador e sugere uma única ação concreta para os próximos 20 minutos.
-            """.trimIndent(),
-            saveUserBubble = false
+            saveUserBubble = false,
+            extraDirective = "Faz um resumo motivador e objetivo do dia do utilizador usando os padrões reais abaixo e sugere 1 ação concreta em `suggestedChips` (inclui `GET_STATS` em `actions`)."
         )
     }
 
     fun sendMessageToCoach(text: String) {
         val clean = text.trim()
         if (clean.isEmpty() || _isCoachBusy.value) return
-        val recentHistory = _uiState.value.coachMessages.takeLast(6).joinToString("\n") { msg ->
-            val role = if (msg.sender == "user") "Utilizador" else "Coach"
-            "$role: ${msg.content.take(240)}"
-        }
-        val prompt = buildString {
-            appendLine("Contexto atual do utilizador no Winners:")
-            appendLine(buildCoachContextSummary())
-            if (recentHistory.isNotBlank()) {
-                appendLine()
-                appendLine("Histórico recente:")
-                appendLine(recentHistory)
-            }
-            appendLine()
-            appendLine("Mensagem atual do utilizador: $clean")
-        }
-        sendPromptToNativeCoach(userVisibleText = clean, prompt = prompt, saveUserBubble = true)
+        sendStructuredPromptToCoach(userVisibleText = clean, saveUserBubble = true, extraDirective = null)
     }
 
-    private fun sendPromptToNativeCoach(
+    private fun sendStructuredPromptToCoach(
         userVisibleText: String,
-        prompt: String,
-        saveUserBubble: Boolean
+        saveUserBubble: Boolean,
+        extraDirective: String?
     ) {
         viewModelScope.launch {
             if (saveUserBubble) {
@@ -1671,12 +1674,53 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             _isCoachBusy.value = true
             repo.recordMascotEvent("AI_THINKING", "PENSANDO", "A pensar na melhor dica para ti...")
             try {
-                val reply = WinnersAiEngine.streamCoachReply(prompt) { partial ->
-                    _coachStreamingText.value = partial
-                }.ifBlank { "Estou aqui para te apoiar no teu foco. Diz-me o que queres priorizar agora." }
+                val snapshot = UsagePatternAnalyzer.collectSnapshot(app)
+                val recentHistory = _uiState.value.coachMessages.takeLast(6).joinToString("\n") { msg ->
+                    val role = if (msg.sender == "user") "Utilizador" else "Coach"
+                    "$role: ${msg.content.take(240)}"
+                }
+                val prompt = buildString {
+                    appendLine("CONTEXTO ATUAL DO UTILIZADOR NO WINNERS:")
+                    appendLine(snapshot.toPromptSummary())
+                    if (recentHistory.isNotBlank()) {
+                        appendLine()
+                        appendLine("Histórico recente:")
+                        appendLine(recentHistory)
+                    }
+                    if (!extraDirective.isNullOrBlank()) {
+                        appendLine()
+                        appendLine("Instrução: $extraDirective")
+                    }
+                    appendLine()
+                    appendLine("Mensagem atual do utilizador: $userVisibleText")
+                }
+
+                val structured = WinnersAiEngine.askCoachStructured(prompt)
+                val actionResults = WinnersActionEngine.executeActions(app, structured.actions)
+
                 _coachStreamingText.value = ""
-                repo.addCoachMessage("coach", reply, "FALANDO")
-                repo.recordMascotEvent("COACH_MESSAGE_RECEIVED", "FALANDO", reply.take(110))
+                repo.addCoachMessage("coach", structured.replyPt, structured.mascotEmotion)
+                repo.recordMascotEvent(
+                    trigger = "COACH_MESSAGE_RECEIVED",
+                    emotion = structured.mascotEmotion,
+                    message = structured.replyPt.take(110),
+                    expression = structured.mascotExpression
+                )
+                if (actionResults.isNotEmpty() || structured.suggestedChips.isNotEmpty()) {
+                    _uiState.update { st ->
+                        st.copy(
+                            executedCoachActions = (st.executedCoachActions + actionResults).takeLast(6),
+                            coachSuggestedChips = if (structured.suggestedChips.isNotEmpty()) {
+                                structured.suggestedChips
+                            } else {
+                                st.coachSuggestedChips
+                            }
+                        )
+                    }
+                }
+                if (actionResults.any { it.status == "DONE" }) {
+                    refreshSystemState()
+                }
             } catch (e: TimeoutCancellationException) {
                 val msg = "O Coach IA demorou demasiado a responder. Tenta novamente em instantes."
                 _coachStreamingText.value = ""
@@ -1694,6 +1738,47 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isCoachBusy.value = false
             }
+        }
+    }
+
+    fun undoCoachAction(record: ExecutedCoachAction) {
+        viewModelScope.launch {
+            val ok = WinnersActionEngine.undoAction(app, record)
+            if (ok) {
+                _uiState.update { st ->
+                    st.copy(
+                        executedCoachActions = st.executedCoachActions.map {
+                            if (it.id == record.id) it.copy(isUndone = true) else it
+                        }
+                    )
+                }
+                showToast("Ação desfeita.")
+                refreshSystemState()
+            } else {
+                showToast("Não foi possível desfazer esta ação.")
+            }
+        }
+    }
+
+    fun toggleProactiveMascot(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setProactiveMascotEnabled(enabled)
+            showToast(if (enabled) "Mascote proativa (modo ativo) ligada." else "Intervenções proativas pausadas.")
+        }
+    }
+
+    fun muteMascotOneHour() {
+        viewModelScope.launch {
+            val until = System.currentTimeMillis() + 60 * 60_000L
+            prefs.setMascotMuteUntilMs(until)
+            showToast("Mascote silenciada por 1 hora.")
+        }
+    }
+
+    fun clearMascotMute() {
+        viewModelScope.launch {
+            prefs.setMascotMuteUntilMs(0L)
+            showToast("Mascote reativada!")
         }
     }
 

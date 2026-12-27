@@ -13,10 +13,12 @@ import android.speech.RecognitionService
 import android.view.View
 import android.widget.FrameLayout
 import com.example.MainActivity
+import com.example.guardian.RunsBrowserShieldService
+import com.example.mascot.FloatingMascotOverlayService
 
 /**
- * Serviços oficiais do Android para registrar o Runs como Assistente de IA principal (`ROLE_ASSISTANT`),
- * permitindo que o usuário acione o Coach MCP e o mascote Runs pelo gesto/botão de assistente do sistema.
+ * Serviços oficiais do Android para registrar o Winners como Assistente de IA principal (`ROLE_ASSISTANT`),
+ * permitindo que o utilizador abra o Mini-Painel tátil do Coach IA sobre o app atual pelo gesto de assistente.
  */
 class RunsVoiceInteractionService : VoiceInteractionService()
 
@@ -28,12 +30,20 @@ class RunsVoiceInteractionSessionService : VoiceInteractionSessionService() {
 
 private class RunsVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
     override fun onCreateContentView(): View {
-        // View mínima; o Runs abre imediatamente a interface completa do Coach MCP.
         return FrameLayout(context)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Sem voz/áudio nesta fase: abre o Mini-Painel flutuante tátil se a sobreposição estiver autorizada.
+        if (Settings.canDrawOverlays(context)) {
+            val fgPkg = RunsBrowserShieldService.currentForegroundPackage.takeIf {
+                it.isNotBlank() && it != context.packageName
+            }
+            FloatingMascotOverlayService.openQuickCoach(context, fgPkg)
+            hide()
+            return
+        }
         val assistIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_ASSIST
             putExtra(RunsAssistantHelper.EXTRA_OPEN_COACH_ASSIST, true)

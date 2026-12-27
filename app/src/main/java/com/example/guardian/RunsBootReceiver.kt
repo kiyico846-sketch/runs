@@ -71,8 +71,8 @@ class RunsBootReceiver : BroadcastReceiver() {
 
                     if (cfg.mcpServer24hEnabled) {
                         runCatching { RunsCoachBackgroundService.start(context) }
-                            .onSuccess { restored.add("Coach MCP 24h") }
-                            .onFailure { pending.add("Coach MCP 24h") }
+                            .onSuccess { restored.add("Proteção Winners 24h") }
+                            .onFailure { pending.add("Proteção Winners 24h") }
                     }
                 }
 
@@ -83,7 +83,7 @@ class RunsBootReceiver : BroadcastReceiver() {
                     !cfg.autoStartOnBoot -> {
                         app.repository.logEvent(
                             "BOOT_RESTORED",
-                            "Runs",
+                            "Winners",
                             "Início automático desativado após $triggerLabel"
                         )
                     }
@@ -92,7 +92,7 @@ class RunsBootReceiver : BroadcastReceiver() {
                             if (restored.isNotEmpty()) append("Retomado: ${restored.joinToString(", ")}. ")
                             append("Ação pendente: ${pending.joinToString(", ")}.")
                         }
-                        app.repository.logEvent("BOOT_ATTENTION_NEEDED", "Runs", detail)
+                        app.repository.logEvent("BOOT_ATTENTION_NEEDED", "Winners", detail)
                         if (cfg.bootNotifyEnabled && cfg.notificationsEnabled) {
                             RunsSystemAlerts.showBootStatusNotification(
                                 context,
@@ -103,11 +103,11 @@ class RunsBootReceiver : BroadcastReceiver() {
                     }
                     restored.isNotEmpty() -> {
                         val detail = "Retomado após $triggerLabel: ${restored.joinToString(" e ")}."
-                        app.repository.logEvent("BOOT_RESTORED", "Runs", detail)
+                        app.repository.logEvent("BOOT_RESTORED", "Winners", detail)
                         if (cfg.bootNotifyEnabled && cfg.notificationsEnabled) {
                             RunsSystemAlerts.showBootStatusNotification(
                                 context,
-                                "Proteção Runs retomada",
+                                "Proteção Winners retomada",
                                 detail
                             )
                         }
@@ -115,8 +115,8 @@ class RunsBootReceiver : BroadcastReceiver() {
                     else -> {
                         app.repository.logEvent(
                             "BOOT_RESTORED",
-                            "Runs",
-                            "Runs pronto após $triggerLabel (nenhum serviço ativo anteriormente)"
+                            "Winners",
+                            "Winners pronto após $triggerLabel (nenhum serviço ativo anteriormente)"
                         )
                     }
                 }

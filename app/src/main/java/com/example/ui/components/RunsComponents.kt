@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.ai.ExecutedCoachAction
 import com.example.data.local.CoachConnectionEntity
 import com.example.data.local.CoachMessageEntity
 import com.example.ui.theme.RunsTheme
@@ -308,13 +310,21 @@ fun CoachChatSheet(
     isBusy: Boolean,
     streamingText: String = "",
     errorMessage: String? = null,
+    executedActions: List<ExecutedCoachAction> = emptyList(),
+    suggestedChips: List<String> = emptyList(),
     mascotName: String = "Winners",
     onSendMessage: (String) -> Unit,
     onRequestDailyInsight: () -> Unit,
+    onUndoAction: (ExecutedCoachAction) -> Unit = {},
     onDismissError: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
+    val quickChips = remember(suggestedChips) {
+        (suggestedChips + listOf("Foco 25m", "Meu resumo", "Preciso de ajuda", "Ativar proteção adulta"))
+            .distinct()
+            .take(5)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -455,6 +465,70 @@ fun CoachChatSheet(
                             }
                         }
                     }
+                }
+            }
+
+            if (executedActions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    executedActions.takeLast(3).forEach { action ->
+                        val bg = when {
+                            action.requiresPin -> RunsTheme.colors.warningContainer
+                            action.isUndone -> MaterialTheme.colorScheme.surfaceVariant
+                            action.status == "FAILED" -> RunsTheme.colors.dangerContainer
+                            else -> RunsTheme.colors.successContainer
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bg,
+                            border = BorderStroke(0.6.dp, RunsTheme.colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = if (action.isUndone) "Desfeito · ${action.title}" else action.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = action.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (action.undoable && !action.isUndone) {
+                                    TextButton(
+                                        onClick = { onUndoAction(action) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("coach_undo_action_button")
+                                    ) {
+                                        Text("Desfazer")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(quickChips, key = { it }) { chip ->
+                    SuggestionChip(
+                        onClick = { if (!isBusy) onSendMessage(chip) },
+                        enabled = !isBusy,
+                        label = { Text(chip) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
                 }
             }
 

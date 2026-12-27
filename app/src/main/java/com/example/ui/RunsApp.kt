@@ -105,7 +105,6 @@ fun RunsApp(
     var showCoachSheet by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
-    var showLandingPage by remember { mutableStateOf(false) }
     var habitsCreateTrigger by remember { mutableIntStateOf(0) }
     var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -643,6 +642,9 @@ fun RunsApp(
                                             onOpenBrowserShieldSettings = ::openBrowserShieldSettings,
                                             onRequestDefaultAssistant = ::requestDefaultAssistant,
                                             onOpenOverlaySettings = ::openOverlaySettings,
+                                            onToggleProactiveMascot = viewModel::toggleProactiveMascot,
+                                            onMuteMascotOneHour = viewModel::muteMascotOneHour,
+                                            onClearMascotMute = viewModel::clearMascotMute,
                                             onOpenVpnSettings = ::openVpnSettings,
                                             onOpenBatterySettings = ::openBatterySettings,
                                             onRequestDeviceAdmin = ::requestDeviceAdmin,
@@ -691,8 +693,7 @@ fun RunsApp(
                                             onUpdateMascotName = viewModel::updateMascotName,
                                             onUpdateDailyFocusGoal = viewModel::updateDailyFocusGoalMinutes,
                                             onReopenOnboarding = viewModel::reopenOnboarding,
-                                            onOpenPrivacySummary = { showPrivacySheet = true },
-                                            onOpenLandingPage = { showLandingPage = true }
+                                            onOpenPrivacySummary = { showPrivacySheet = true }
                                         )
                                     }
                                 }
@@ -738,9 +739,12 @@ fun RunsApp(
                         isBusy = state.isCoachBusy,
                         streamingText = state.coachStreamingText,
                         errorMessage = state.coachError,
+                        executedActions = state.executedCoachActions,
+                        suggestedChips = state.coachSuggestedChips,
                         mascotName = state.mascotName,
                         onSendMessage = viewModel::sendMessageToCoach,
                         onRequestDailyInsight = viewModel::requestDailyCoachInsight,
+                        onUndoAction = viewModel::undoCoachAction,
                         onDismissError = viewModel::clearCoachError,
                         onDismiss = { showCoachSheet = false }
                     )
@@ -748,13 +752,6 @@ fun RunsApp(
 
                 if (showPrivacySheet) {
                     PrivacySummarySheet(onDismiss = { showPrivacySheet = false })
-                }
-
-                if (showLandingPage) {
-                    LandingPageDialog(
-                        onOpenExternalUrl = ::openUpdateUrl,
-                        onDismiss = { showLandingPage = false }
-                    )
                 }
 
                 if (showSetPinDialog) {

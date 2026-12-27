@@ -158,19 +158,19 @@ sealed interface CloudStreamState<out T> {
 class RunsCloudRepository(
     context: Context,
     private val auth: FirebaseAuth
-) {
+) : CloudSyncGateway {
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
         context.getString(R.string.firestore_database_id)
     )
 
-    fun isAuthenticated(): Boolean = auth.currentUser != null
+    override fun isAuthenticated(): Boolean = auth.currentUser != null
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Usuário não autenticado.")
 
     private fun userDocRef(uid: String) = firestore.collection("users").document(uid)
 
-    fun observeProfile(): Flow<CloudStreamState<UserProfileDoc?>> {
+    override fun observeProfile(): Flow<CloudStreamState<UserProfileDoc?>> {
         val uid = auth.currentUser?.uid ?: return flowOf(CloudStreamState.Success(null))
         val path = "users/$uid"
         return userDocRef(uid)
@@ -195,19 +195,19 @@ class RunsCloudRepository(
             }
     }
 
-    fun observeGoals(): Flow<CloudStreamState<List<GoalDoc>>> =
+    override fun observeGoals(): Flow<CloudStreamState<List<GoalDoc>>> =
         observeUserSubcollection("goals", GoalDoc::class.java)
 
-    fun observeHabits(): Flow<CloudStreamState<List<HabitDoc>>> =
+    override fun observeHabits(): Flow<CloudStreamState<List<HabitDoc>>> =
         observeUserSubcollection("habits", HabitDoc::class.java)
 
-    fun observeRestrictions(): Flow<CloudStreamState<List<RestrictionDoc>>> =
+    override fun observeRestrictions(): Flow<CloudStreamState<List<RestrictionDoc>>> =
         observeUserSubcollection("restrictions", RestrictionDoc::class.java)
 
-    fun observeSchedules(): Flow<CloudStreamState<List<ScheduleDoc>>> =
+    override fun observeSchedules(): Flow<CloudStreamState<List<ScheduleDoc>>> =
         observeUserSubcollection("schedules", ScheduleDoc::class.java)
 
-    fun observeFocusSessions(): Flow<CloudStreamState<List<FocusSessionDoc>>> {
+    override fun observeFocusSessions(): Flow<CloudStreamState<List<FocusSessionDoc>>> {
         val uid = auth.currentUser?.uid ?: return flowOf(CloudStreamState.Success(emptyList()))
         val path = "users/$uid/focus_sessions"
         return userDocRef(uid).collection("focus_sessions")
@@ -331,7 +331,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun upsertUserProfile(
+    override suspend fun upsertUserProfile(
         displayName: String,
         mascotName: String,
         dailyFocusGoalMinutes: Int,
@@ -396,7 +396,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun upsertGoal(
+    override suspend fun upsertGoal(
         title: String,
         description: String,
         frequency: String,
@@ -444,7 +444,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun deleteGoal(title: String, frequency: String): Result<Unit> {
+    override suspend fun deleteGoal(title: String, frequency: String): Result<Unit> {
         val cleanTitle = title.trim().take(120)
         if (cleanTitle.isEmpty()) return Result.success(Unit)
         val docId = stableDocId("goal", "${frequency}_$cleanTitle")
@@ -462,7 +462,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun upsertHabit(
+    override suspend fun upsertHabit(
         title: String,
         cadence: String,
         currentStreak: Int,
@@ -514,7 +514,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun deleteHabit(title: String): Result<Unit> {
+    override suspend fun deleteHabit(title: String): Result<Unit> {
         val cleanTitle = title.trim().take(120)
         if (cleanTitle.isEmpty()) return Result.success(Unit)
         val docId = stableDocId("habit", cleanTitle)
@@ -532,7 +532,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun recordHabitCheckin(
+    override suspend fun recordHabitCheckin(
         habitTitle: String,
         epochDay: Long,
         streakAtCheckin: Int
@@ -577,7 +577,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun deleteHabitCheckin(habitTitle: String, epochDay: Long): Result<Unit> {
+    override suspend fun deleteHabitCheckin(habitTitle: String, epochDay: Long): Result<Unit> {
         val cleanTitle = habitTitle.trim().take(120)
         if (cleanTitle.isEmpty() || epochDay < 0L) return Result.success(Unit)
         val docId = stableDocId("hc_${epochDay}", cleanTitle)
@@ -595,12 +595,12 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun recordFocusSession(
+    override suspend fun recordFocusSession(
         label: String,
         durationMinutes: Int,
         completedAtEpochMs: Long,
         dayEpoch: Long,
-        source: String = "app"
+        source: String
     ): Result<Unit> {
         val cleanLabel = label.trim().ifBlank { "Foco profundo" }.take(100)
         val safeDur = durationMinutes.coerceIn(1, 360)
@@ -637,13 +637,13 @@ class RunsCloudRepository(
     /**
      * Lista de restrições é estritamente append-only (sem operação delete, proibida em firestore.rules).
      */
-    suspend fun upsertRestriction(
+    override suspend fun upsertRestriction(
         kind: String,
         target: String,
         category: String,
         source: String,
         enabled: Boolean,
-        dailyLimitMinutes: Int = 0
+        dailyLimitMinutes: Int
     ): Result<Unit> {
         val safeKind = when (kind) {
             "domain", "keyword", "app_limit" -> kind
@@ -694,7 +694,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun upsertSchedule(
+    override suspend fun upsertSchedule(
         title: String,
         startHour: Int,
         startMinute: Int,
@@ -750,7 +750,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun deleteSchedule(title: String, mode: String): Result<Unit> {
+    override suspend fun deleteSchedule(title: String, mode: String): Result<Unit> {
         val cleanTitle = title.trim().take(100)
         if (cleanTitle.isEmpty()) return Result.success(Unit)
         val safeMode = if (mode == "sono") "sono" else "foco"
@@ -769,10 +769,10 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun addMcpMessage(
+    override suspend fun addMcpMessage(
         sender: String,
         content: String,
-        sourceAgent: String = "Runs"
+        sourceAgent: String
     ): Result<Unit> {
         val cleanContent = content.trim().take(2000)
         if (cleanContent.isEmpty()) return Result.success(Unit)
@@ -832,7 +832,7 @@ class RunsCloudRepository(
         }
     }
 
-    suspend fun getAllUserCloudState(): Result<CloudSyncBundle> {
+    override suspend fun getAllUserCloudState(): Result<CloudSyncBundle> {
         var path = "users"
         return try {
             val uid = requireUserId()
