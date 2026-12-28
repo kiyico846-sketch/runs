@@ -53,7 +53,7 @@ object WinnersActionEngine {
         val prefs = app.preferences
         val results = mutableListOf<ExecutedCoachAction>()
 
-        for (action in actions) {
+        for (action in actions.take(CoachSecurityGuard.MAX_ACTIONS_PER_TURN)) {
             val outcome = runCatching {
                 executeSingle(context, app, repo, action)
             }.getOrElse { err ->
@@ -115,6 +115,16 @@ object WinnersActionEngine {
             }
 
             CoachActionType.CANCEL_FOCUS -> {
+                val activeSleep = RunsRepository.findActiveSleepSchedule(repo.getActiveSchedulesSnapshot())
+                if (activeSleep != null && prefs.hasPin.first()) {
+                    return ExecutedCoachAction(
+                        type = action.type,
+                        title = "Modo Sono ativo",
+                        detail = "Durante o horário de sono protegido, o foco não pode ser cancelado pelo chat sem PIN.",
+                        requiresPin = true,
+                        status = "REQUIRES_PIN"
+                    )
+                }
                 val prevEnd = prefs.focusEndEpochMs.first()
                 val prevDur = prefs.focusDurationMin.first()
                 val prevLabel = prefs.focusLabel.first()
@@ -157,6 +167,14 @@ object WinnersActionEngine {
                         status = "SKIPPED"
                     )
                 }
+                if (RunsRepository.isProtectedPackage(match.packageName, context.packageName)) {
+                    return ExecutedCoachAction(
+                        type = action.type,
+                        title = "App protegida",
+                        detail = "${match.label} faz parte do sistema ou do próprio Winners e não pode ser bloqueada.",
+                        status = "SKIPPED"
+                    )
+                }
                 val existing = repo.getAppLimitsSnapshot().firstOrNull { it.packageName == match.packageName }
                 // Regra de segurança: nunca relaxar um limite existente via chat sem PIN.
                 if (existing != null && existing.isEnabled && mins > existing.dailyLimitMinutes) {
@@ -195,6 +213,18 @@ object WinnersActionEngine {
                 val eM = action.endMinute.coerceIn(0, 59)
                 val rangeText = String.format(Locale.US, "%02d:%02d–%02d:%02d", sH, sM, eH, eM)
                 if (modeNormalized == "BEDTIME") {
+                    val activeSchedules = repo.getActiveSchedulesSnapshot()
+                    val existingSleep = activeSchedules.firstOrNull { it.mode == "sono" && it.isEnabled }
+                    val inSleepNow = RunsRepository.findActiveSleepSchedule(activeSchedules) != null
+                    if (inSleepNow || (existingSleep != null && prefs.hasPin.first())) {
+                        return ExecutedCoachAction(
+                            type = action.type,
+                            title = "Horário de sono protegido",
+                            detail = "Já tens um horário de sono ativo. Para alterar ou encurtar este horário, confirma o PIN em Proteção.",
+                            requiresPin = true,
+                            status = "REQUIRES_PIN"
+                        )
+                    }
                     repo.upsertBedtimeSchedule(sH, sM, eH, eM, enabled = true)
                 } else {
                     repo.saveSchedule(
@@ -245,8 +275,8 @@ object WinnersActionEngine {
                 if (!ok) {
                     ExecutedCoachAction(
                         type = action.type,
-                        title = "Termo muito curto",
-                        detail = "Usa pelo menos 3 caracteres.",
+                        title = "Termo inválido",
+                        detail = "Usa um termo específico com pelo menos 3 letras/números (sem palavras genéricas como com/http).",
                         status = "SKIPPED"
                     )
                 } else {
@@ -454,7 +484,9 @@ object WinnersActionEngine {
 
     private fun findInstalledApp(context: Context, query: String): MatchedApp? {
         val q = query.trim().lowercase()
-        val installed = runCatching { UsageStatsHelper.getLaunchableApps(context) }.getOrDefault(emptyList())
+        val installed = runCatching { UsageStatsHelper.getLaunchableApps(context) }
+            .getOrDefault(emptyList())
+            .filterNot { RunsRepository.isProtectedPackage(it.packageName, context.packageName) }
         val exact = installed.firstOrNull {
             it.label.equals(query, ignoreCase = true) || it.packageName.equals(query, ignoreCase = true)
         }

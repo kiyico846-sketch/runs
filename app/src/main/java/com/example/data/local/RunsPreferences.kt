@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -39,6 +40,7 @@ class RunsPreferences(private val context: Context) {
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val PIN_SALT = stringPreferencesKey("pin_salt")
         val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
         val FOCUS_END_EPOCH_MS = longPreferencesKey("focus_end_epoch_ms")
         val FOCUS_DURATION_MIN = intPreferencesKey("focus_duration_min")
         val FOCUS_LABEL = stringPreferencesKey("focus_label")
@@ -76,6 +78,10 @@ class RunsPreferences(private val context: Context) {
         val PROTECT_ADMIN_ARMED = booleanPreferencesKey("protect_admin_armed")
         val PROACTIVE_MASCOT_ENABLED = booleanPreferencesKey("proactive_mascot_enabled")
         val MASCOT_MUTE_UNTIL_MS = longPreferencesKey("mascot_mute_until_ms")
+        val DIAGNOSIS_SCORE = intPreferencesKey("diagnosis_score")
+        val DIAGNOSIS_LEVEL = stringPreferencesKey("diagnosis_level")
+        val ESTIMATED_DAILY_HOURS = floatPreferencesKey("estimated_daily_hours")
+        val PROTECTION_PRESET = stringPreferencesKey("protection_preset")
     }
 
     val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
@@ -86,6 +92,7 @@ class RunsPreferences(private val context: Context) {
     val blockAdultEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.BLOCK_ADULT_ENABLED] ?: true }
     val hasPin: Flow<Boolean> = context.runsDataStore.data.map { !it[Keys.PIN_HASH].isNullOrBlank() }
     val failedPinAttempts: Flow<Int> = context.runsDataStore.data.map { it[Keys.FAILED_PIN_ATTEMPTS] ?: 0 }
+    val pinLockoutUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L }
     val focusEndEpochMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.FOCUS_END_EPOCH_MS] ?: 0L }
     val focusDurationMin: Flow<Int> = context.runsDataStore.data.map { it[Keys.FOCUS_DURATION_MIN] ?: 25 }
     val focusLabel: Flow<String> = context.runsDataStore.data.map { it[Keys.FOCUS_LABEL] ?: "Foco profundo" }
@@ -119,6 +126,10 @@ class RunsPreferences(private val context: Context) {
     val tempSettingsUnlockUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.TEMP_SETTINGS_UNLOCK_UNTIL_MS] ?: 0L }
     val proactiveMascotEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.PROACTIVE_MASCOT_ENABLED] ?: true }
     val mascotMuteUntilMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.MASCOT_MUTE_UNTIL_MS] ?: 0L }
+    val diagnosisScore: Flow<Int> = context.runsDataStore.data.map { it[Keys.DIAGNOSIS_SCORE] ?: 0 }
+    val diagnosisLevel: Flow<String> = context.runsDataStore.data.map { it[Keys.DIAGNOSIS_LEVEL] ?: "" }
+    val estimatedDailyHours: Flow<Float> = context.runsDataStore.data.map { it[Keys.ESTIMATED_DAILY_HOURS] ?: 0f }
+    val protectionPreset: Flow<String> = context.runsDataStore.data.map { it[Keys.PROTECTION_PRESET] ?: "EQUILIBRADO" }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -238,6 +249,7 @@ class RunsPreferences(private val context: Context) {
             it[Keys.PIN_HASH] = hash
             it[Keys.PIN_SALT] = salt
             it[Keys.FAILED_PIN_ATTEMPTS] = 0
+            it[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
         }
     }
 
@@ -246,6 +258,7 @@ class RunsPreferences(private val context: Context) {
             it.remove(Keys.PIN_HASH)
             it.remove(Keys.PIN_SALT)
             it[Keys.FAILED_PIN_ATTEMPTS] = 0
+            it[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
         }
     }
 
@@ -258,6 +271,14 @@ class RunsPreferences(private val context: Context) {
 
     suspend fun setFailedPinAttempts(count: Int) {
         context.runsDataStore.edit { it[Keys.FAILED_PIN_ATTEMPTS] = count }
+    }
+
+    suspend fun setPinLockoutUntilMs(epochMs: Long) {
+        context.runsDataStore.edit { it[Keys.PIN_LOCKOUT_UNTIL_MS] = epochMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun getPinLockoutUntilMsSnapshot(): Long {
+        return context.runsDataStore.data.first()[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L
     }
 
     suspend fun saveFocusSession(endEpochMs: Long, durationMin: Int, label: String) {
@@ -393,12 +414,20 @@ class RunsPreferences(private val context: Context) {
         context.runsDataStore.edit { it[Keys.PRIMARY_DISTRACTION] = distraction.trim().take(60) }
     }
 
+    suspend fun setProtectionPreset(presetKey: String) {
+        context.runsDataStore.edit { it[Keys.PROTECTION_PRESET] = presetKey.trim().uppercase() }
+    }
+
     suspend fun completeOnboarding(
         focusTags: Set<String>,
         userName: String = "",
         mascotName: String = "Winners",
         dailyFocusGoalMinutes: Int = 60,
-        primaryDistraction: String = ""
+        primaryDistraction: String = "",
+        diagnosisScore: Int = 0,
+        diagnosisLevel: String = "",
+        estimatedDailyHours: Float = 0f,
+        protectionPreset: String = "EQUILIBRADO"
     ) {
         context.runsDataStore.edit {
             it[Keys.ONBOARDING_COMPLETED] = true
@@ -407,6 +436,10 @@ class RunsPreferences(private val context: Context) {
             it[Keys.MASCOT_NAME] = mascotName.trim().take(24).ifBlank { "Winners" }
             it[Keys.DAILY_FOCUS_GOAL_MIN] = dailyFocusGoalMinutes.coerceIn(15, 360)
             it[Keys.PRIMARY_DISTRACTION] = primaryDistraction.trim().take(60)
+            if (diagnosisScore > 0) it[Keys.DIAGNOSIS_SCORE] = diagnosisScore.coerceIn(0, 100)
+            if (diagnosisLevel.isNotBlank()) it[Keys.DIAGNOSIS_LEVEL] = diagnosisLevel.trim().uppercase()
+            if (estimatedDailyHours > 0f) it[Keys.ESTIMATED_DAILY_HOURS] = estimatedDailyHours.coerceIn(0.5f, 16f)
+            it[Keys.PROTECTION_PRESET] = protectionPreset.trim().uppercase().ifBlank { "EQUILIBRADO" }
         }
     }
 

@@ -187,11 +187,24 @@ fun PinVerifyDialog(
     description: String,
     onVerify: suspend (String) -> Boolean,
     onSuccess: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    lockoutUntilMs: Long = 0L
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var nowMs by remember(lockoutUntilMs) { mutableStateOf(System.currentTimeMillis()) }
+    val remainingLockoutSec = remember(lockoutUntilMs, nowMs) {
+        com.example.guardian.PinSecurityManager.remainingLockoutSeconds(lockoutUntilMs, nowMs)
+    }
+    LaunchedEffect(lockoutUntilMs) {
+        while (System.currentTimeMillis() < lockoutUntilMs) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000L)
+        }
+        nowMs = System.currentTimeMillis()
+    }
     val scope = rememberCoroutineScope()
+    val isLockedOut = remainingLockoutSec > 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -207,8 +220,13 @@ fun PinVerifyDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
-                    isError = error != null,
-                    supportingText = error?.let { { Text(it) } },
+                    enabled = !isLockedOut,
+                    isError = isLockedOut || error != null,
+                    supportingText = when {
+                        isLockedOut -> { { Text("Demasiadas tentativas. Aguarda ${remainingLockoutSec}s.") } }
+                        error != null -> { { Text(error!!) } }
+                        else -> null
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pin_verify_input")
@@ -227,12 +245,12 @@ fun PinVerifyDialog(
                         }
                     }
                 },
-                enabled = pin.length >= 4,
+                enabled = !isLockedOut && pin.length >= 4,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("pin_verify_confirm")
             ) {
-                Text("Confirmar")
+                Text(if (isLockedOut) "Bloqueado (${remainingLockoutSec}s)" else "Confirmar")
             }
         },
         dismissButton = {

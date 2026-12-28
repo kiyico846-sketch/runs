@@ -145,12 +145,8 @@ class RunsRepository(
     }
 
     suspend fun addKeyword(rawKeyword: String): Boolean {
-        val clean = rawKeyword.trim()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .lowercase()
-            .trimEnd('/')
-        if (clean.length < 3) return false
+        val clean = normalizeKeyword(rawKeyword)
+        if (!isAllowedKeyword(clean)) return false
         protectionDao.insertKeyword(BlockedKeywordEntity(keyword = clean, isEnabled = true))
         logEvent("RULE_UPDATED", clean, "Palavra-chave adicionada permanentemente")
         activeCloud?.upsertRestriction(
@@ -203,11 +199,13 @@ class RunsRepository(
 
     // Limites de Apps (também protegidos contra exclusão)
     suspend fun saveAppLimit(packageName: String, label: String, minutes: Int, blockWhenExceeded: Boolean = true) {
+        val cleanPkg = packageName.trim()
+        if (isProtectedPackage(cleanPkg)) return
         val clamped = minutes.coerceIn(5, 720)
         protectionDao.upsertAppLimit(
             AppLimitEntity(
-                packageName = packageName,
-                appLabel = label,
+                packageName = cleanPkg,
+                appLabel = label.trim().take(60),
                 dailyLimitMinutes = clamped,
                 isEnabled = true,
                 blockWhenExceeded = blockWhenExceeded,
@@ -216,8 +214,8 @@ class RunsRepository(
         )
         activeCloud?.upsertRestriction(
             kind = "app_limit",
-            target = packageName,
-            category = label.take(40),
+            target = cleanPkg,
+            category = label.trim().take(40),
             source = "usuario",
             enabled = true,
             dailyLimitMinutes = clamped
@@ -848,11 +846,77 @@ class RunsRepository(
     }
 
     companion object {
+        private val BROAD_KEYWORD_STOPWORDS = setOf(
+            "com", "net", "org", "edu", "gov", "http", "https", "www",
+            "html", "htm", "android", "winners", "system", "google",
+            "app", "site", "web", "url", "link", "search", "home"
+        )
+
+        private val RESERVED_OR_LOCAL_DOMAINS = setOf(
+            "localhost",
+            "localdomain",
+            "ip6-localhost",
+            "appassets.androidplatform.net"
+        )
+
+        private val IPV4_REGEX = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
+
+        private val PROTECTED_SYSTEM_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.samsung.android.settings",
+            "com.miui.securitycenter",
+            "com.android.phone",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.android.contacts",
+            "com.android.mms",
+            "com.google.android.apps.messaging",
+            "com.android.emergency",
+            "com.google.android.apps.safetyhub",
+            "com.google.android.apps.nexuslauncher",
+            "com.sec.android.app.launcher",
+            "com.miui.home"
+        )
+
+        fun isProtectedPackage(packageName: String, selfPackageName: String? = null): Boolean {
+            val pkg = packageName.trim().lowercase()
+            if (pkg.isEmpty()) return true
+            if (!selfPackageName.isNullOrBlank() && pkg == selfPackageName.trim().lowercase()) return true
+            return pkg in PROTECTED_SYSTEM_PACKAGES
+        }
+
+        fun normalizeKeyword(rawKeyword: String): String {
+            return rawKeyword.trim()
+                .replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .lowercase()
+                .trimEnd('/')
+                .take(100)
+        }
+
+        fun isAllowedKeyword(cleanKeyword: String): Boolean {
+            if (cleanKeyword.length < 3 || cleanKeyword.length > 100) return false
+            if (cleanKeyword.contains('<') || cleanKeyword.contains('>') ||
+                cleanKeyword.contains("javascript:") || cleanKeyword.contains("data:")
+            ) return false
+            val alnumCount = cleanKeyword.count { it.isLetterOrDigit() }
+            if (alnumCount < 3) return false
+            if (cleanKeyword in BROAD_KEYWORD_STOPWORDS) return false
+            return true
+        }
+
         fun normalizeDomain(input: String): String {
-            return input.trim().lowercase()
+            return input.trim()
+                .replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
+                .lowercase()
                 .removePrefix("https://")
                 .removePrefix("http://")
                 .removePrefix("www.")
+                .substringAfter("@")
                 .substringBefore("/")
                 .substringBefore("?")
                 .substringBefore("#")
@@ -868,12 +932,15 @@ class RunsRepository(
             val idx = cleaned.indexOf('/')
             if (idx < 0) return null
             val tail = cleaned.substring(idx + 1).trimEnd('/')
-            if (tail.isBlank()) return null
+            if (tail.isBlank() || tail.contains('<') || tail.contains('>')) return null
             return "$cleanHost/$tail".take(160)
         }
 
         fun isValidDomain(domain: String): Boolean {
-            if (domain.length < 4 || domain.contains(" ")) return false
+            if (domain.length < 4 || domain.length > 253 || domain.contains(" ")) return false
+            if (domain in RESERVED_OR_LOCAL_DOMAINS) return false
+            if (domain.endsWith(".local") || domain.endsWith(".internal") || domain.endsWith(".localhost")) return false
+            if (IPV4_REGEX.matches(domain)) return false
             val regex = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
             return regex.matches(domain)
         }

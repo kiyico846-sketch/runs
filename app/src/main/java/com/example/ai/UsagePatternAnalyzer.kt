@@ -58,12 +58,18 @@ data class UsagePatternSnapshot(
      */
     fun toPromptSummary(): String = buildString {
         val hh = String.format(Locale.US, "%02dh", hourOfDay)
-        appendLine("Hora atual: $hh | Utilizador: ${userName.ifBlank { "Amigo(a)" }} | Mascote: ${mascotName.ifBlank { "Winners" }}")
-        if (primaryDistraction.isNotBlank()) {
-            appendLine("Principal distração declarada: $primaryDistraction")
+        val safeUser = CoachSecurityGuard.sanitizeContextValue(userName, 40).ifBlank { "Amigo(a)" }
+        val safeMascot = CoachSecurityGuard.sanitizeContextValue(mascotName, 24).ifBlank { "Winners" }
+        val safeDistraction = CoachSecurityGuard.sanitizeContextValue(primaryDistraction, 60)
+        val safeFgLabel = CoachSecurityGuard.sanitizeContextValue(foregroundLabel, 40)
+        val safeFgPkg = CoachSecurityGuard.sanitizeContextValue(foregroundPackage, 64)
+
+        appendLine("Hora atual: $hh | Utilizador: $safeUser | Mascote: $safeMascot")
+        if (safeDistraction.isNotBlank()) {
+            appendLine("Principal distração declarada: $safeDistraction")
         }
-        if (!foregroundLabel.isNullOrBlank()) {
-            appendLine("App aberta agora: $foregroundLabel ($foregroundPackage)")
+        if (safeFgLabel.isNotBlank()) {
+            appendLine("App aberta agora: $safeFgLabel ($safeFgPkg)")
         }
         appendLine(
             "Foco hoje: ${focusMinutesToday}/${dailyFocusGoalMinutes} min " +
@@ -80,8 +86,9 @@ data class UsagePatternSnapshot(
             if (topApps.isNotEmpty()) {
                 appendLine("Top apps hoje:")
                 topApps.forEach { app ->
+                    val safeAppLabel = CoachSecurityGuard.sanitizeContextValue(app.label, 40).ifBlank { "App" }
                     val lim = app.dailyLimitMinutes?.let { " / limite ${it}m" } ?: ""
-                    appendLine("- ${app.label}: ${app.minutesToday}m (méd 7d: ${app.avgDailyMinutes7d}m, ${app.sessionsToday} sessões$lim)")
+                    appendLine("- $safeAppLabel: ${app.minutesToday}m (méd 7d: ${app.avgDailyMinutes7d}m, ${app.sessionsToday} sessões$lim)")
                 }
             }
         } else {
@@ -92,10 +99,15 @@ data class UsagePatternSnapshot(
                 "VisualIA=${yesNo(visualShieldActive)}, PinterestBlock=${yesNo(pinterestBlockEnabled)}, " +
                 "AjustesShield=${yesNo(settingsProtectEnabled)}, Admin=${yesNo(deviceAdminActive)}"
         )
-        if (activeGoals.isNotEmpty()) appendLine("Metas pendentes: ${activeGoals.joinToString("; ")}")
-        if (habitsSummary.isNotEmpty()) appendLine("Hábitos: ${habitsSummary.joinToString("; ")}")
-        if (activeSchedules.isNotEmpty()) appendLine("Horários ativos: ${activeSchedules.joinToString("; ")}")
-        if (recentEventsSummary.isNotEmpty()) appendLine("Eventos recentes: ${recentEventsSummary.joinToString("; ")}")
+        val safeGoals = activeGoals.mapNotNull { CoachSecurityGuard.sanitizeContextValue(it, 60).ifBlank { null } }
+        val safeHabits = habitsSummary.mapNotNull { CoachSecurityGuard.sanitizeContextValue(it, 60).ifBlank { null } }
+        val safeSchedules = activeSchedules.mapNotNull { CoachSecurityGuard.sanitizeContextValue(it, 70).ifBlank { null } }
+        val safeEvents = recentEventsSummary.mapNotNull { CoachSecurityGuard.sanitizeContextValue(it, 60).ifBlank { null } }
+
+        if (safeGoals.isNotEmpty()) appendLine("Metas pendentes: ${safeGoals.joinToString("; ")}")
+        if (safeHabits.isNotEmpty()) appendLine("Hábitos: ${safeHabits.joinToString("; ")}")
+        if (safeSchedules.isNotEmpty()) appendLine("Horários ativos: ${safeSchedules.joinToString("; ")}")
+        if (safeEvents.isNotEmpty()) appendLine("Eventos recentes: ${safeEvents.joinToString("; ")}")
     }.trim()
 
     private fun yesNo(value: Boolean): String = if (value) "ON" else "OFF"

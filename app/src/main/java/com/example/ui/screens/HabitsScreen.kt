@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,7 @@ import com.example.data.local.GoalEntity
 import com.example.data.local.HabitEntity
 import com.example.ui.RunsUiState
 import com.example.ui.components.*
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RunsTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,12 +54,10 @@ fun HabitsScreen(
     val todayEpochDay = RunsRepository.currentEpochDay()
 
     val filteredGoals = when (filter) {
-        1 -> state.goals.filter { it.frequency == "diaria" }
-        2 -> state.goals.filter { it.frequency == "semanal" }
-        3 -> emptyList()
+        2 -> emptyList()
         else -> state.goals
     }
-    val filteredHabits = if (filter == 1 || filter == 2) emptyList() else state.habits
+    val filteredHabits = if (filter == 1) emptyList() else state.habits
 
     val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -104,6 +104,11 @@ fun HabitsScreen(
         item {
             RunsCard(
                 modifier = Modifier.runsStaggeredEntrance(0),
+                borderColor = if (progressRatio >= 0.5f) {
+                    RunsTheme.colors.success.copy(alpha = 0.42f)
+                } else {
+                    RunsTheme.colors.border
+                },
                 contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
@@ -115,7 +120,10 @@ fun HabitsScreen(
                         Text("Progresso de metas", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text(
                             text = "$completedGoalsCount de ${state.goals.size} concluídas",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -137,33 +145,50 @@ fun HabitsScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "$completedGoalsCount/${state.goals.size}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
-                            )
-                            Text("Metas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "$habitsDoneToday/${state.habits.size}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
-                            )
-                            Text("Hábitos hoje", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "${bestStreak}d",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                                color = RunsTheme.colors.warning
-                            )
-                            Text("Recorde", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "$completedGoalsCount/${state.goals.size}",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                                Text("Metas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "$habitsDoneToday/${state.habits.size}",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                                Text("Hábitos hoje", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${bestStreak}d",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = RunsTheme.colors.warning
+                                )
+                                Text("Recorde", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -176,7 +201,7 @@ fun HabitsScreen(
                     .fillMaxWidth()
                     .runsStaggeredEntrance(1)
             ) {
-                val filterLabels = listOf("Todos", "Diárias", "Semanais", "Hábitos")
+                val filterLabels = listOf("Todos", "Metas", "Hábitos")
                 filterLabels.forEachIndexed { idx, label ->
                     SegmentedButton(
                         selected = filter == idx,
@@ -199,7 +224,7 @@ fun HabitsScreen(
                     EmptyStatePanel(
                         icon = RunsSymbols.TargetDiamond,
                         title = "Comece sua rotina de disciplina",
-                        description = "Adicione metas diárias, semanais ou hábitos recorrentes para o Runs celebrar com você.",
+                        description = "Adicione metas diárias, semanais ou hábitos recorrentes para o Winners celebrar com você.",
                         actionLabel = "Criar meta ou hábito",
                         onAction = { showCreateSheet = true }
                     )
@@ -286,7 +311,10 @@ fun HabitsScreen(
                                 Text(habit.title, style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     text = "Sequência: ${habit.currentStreak}d · Recorde: ${habit.bestStreak}d",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }

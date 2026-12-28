@@ -35,15 +35,18 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.RunsRepository
 import com.example.data.local.GoalEntity
 import com.example.data.local.PendingConfirmationEntity
 import com.example.mascot.RunsMascot
 import com.example.ui.RunsUiState
 import com.example.ui.UpdateDownloadState
 import com.example.ui.components.*
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RunsTheme
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -102,16 +105,25 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(bottom = 112.dp + navBottomInset)
     ) {
-        // Cabeçalho Atmosférico Apple edge-to-edge + Faixa Semanal em Cápsulas
+        // Cabeçalho Atmosférico + Gradient Wave
         item {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBrush)
-                    .statusBarsPadding()
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 8.dp, bottom = 26.dp)
             ) {
+                WinnersGradientWaveBackground(
+                    modifier = Modifier.matchParentSize(),
+                    primaryWaveColor = RunsTheme.colors.skyAccent,
+                    secondaryWaveColor = RunsTheme.colors.coach
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 8.dp, bottom = 26.dp)
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -129,7 +141,7 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = state.mascotName.ifBlank { "Runs" },
+                            text = state.mascotName.ifBlank { "Winners" },
                             style = MaterialTheme.typography.displaySmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 28.sp,
@@ -273,7 +285,7 @@ fun HomeScreen(
                     HeaderStatItem(
                         value = "${state.blockedTodayCount}",
                         label = "Bloqueios",
-                        modifier = Modifier.weight(1f).clickable(onClick = onNavigateToProtection)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = onNavigateToProtection)
                     )
                     VerticalDivider(
                         modifier = Modifier.height(30.dp),
@@ -282,7 +294,7 @@ fun HomeScreen(
                     HeaderStatItem(
                         value = "${state.focusMinutesToday}m",
                         label = "Foco hoje",
-                        modifier = Modifier.weight(1f).clickable(onClick = if (activeFocus) onCancelFocus else onStartQuickFocus)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = if (activeFocus) onCancelFocus else onStartQuickFocus)
                     )
                     VerticalDivider(
                         modifier = Modifier.height(30.dp),
@@ -291,8 +303,9 @@ fun HomeScreen(
                     HeaderStatItem(
                         value = "${state.habits.maxOfOrNull { it.currentStreak } ?: 0}d",
                         label = "Sequência",
-                        modifier = Modifier.weight(1f).clickable(onClick = onNavigateToHabits)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = onNavigateToHabits)
                     )
+                }
                 }
             }
         }
@@ -365,7 +378,7 @@ fun HomeScreen(
                                             is UpdateDownloadState.Downloading -> "Baixando v$targetVersion"
                                             is UpdateDownloadState.ReadyToInstall -> "APK pronto (v$targetVersion)"
                                             is UpdateDownloadState.AwaitingInstallPermission -> "Autorizar instalação"
-                                            else -> "Runs v$targetVersion disponível"
+                                            else -> "Winners v$targetVersion disponível"
                                         },
                                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                         maxLines = 1,
@@ -641,60 +654,74 @@ fun HomeScreen(
                     }
                 }
 
-                // Proteção DNS Local — Estilo Inset Grouped
-                InsetGroupedSection(
-                    title = "Escudo digital",
-                    modifier = Modifier.runsStaggeredEntrance(1)
+                // Resumo compacto do Modo de Proteção (um toque abre a aba Proteção)
+                val preset = state.protectionPreset
+                val shieldDot = when {
+                    preset == com.example.guardian.ProtectionPreset.LEVE -> RunsTheme.colors.coach
+                    state.isVpnActive -> RunsTheme.colors.success
+                    else -> RunsTheme.colors.warning
+                }
+                val shieldSubtitle = when {
+                    preset == com.example.guardian.ProtectionPreset.LEVE -> "Avisos gentis ativos · toca para ajustar"
+                    state.isVpnActive -> "${state.blockedTodayCount} tentações barradas hoje"
+                    else -> "Toca para concluir a ativação do escudo"
+                }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(onClick = onNavigateToProtection)
+                        .testTag("home_protection_mode_card")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onRequestToggleVpn)
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .testTag("home_vpn_toggle_card"),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (state.isVpnActive) RunsTheme.colors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            color = shieldDot.copy(alpha = 0.14f),
                             modifier = Modifier.size(42.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = RunsSymbols.LockArch,
                                     contentDescription = null,
-                                    tint = if (state.isVpnActive) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = shieldDot,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (state.isVpnActive) "VPN DNS local ativa" else "Ativar proteção DNS local",
-                                style = MaterialTheme.typography.titleMedium
+                                text = "Modo ${preset.labelPt}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = "${state.domains.count { it.isEnabled }} domínios · ${state.keywords.count { it.isEnabled }} palavras-chave",
+                                text = shieldSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        AppleSwitch(
-                            checked = state.isVpnActive,
-                            onCheckedChange = { onRequestToggleVpn() },
-                            modifier = Modifier.testTag("home_vpn_switch")
+                        StatusPill(
+                            label = if (preset == com.example.guardian.ProtectionPreset.LEVE) "Suave" else if (state.isVpnActive) "Ativo" else "Pendente",
+                            dotColor = shieldDot
                         )
                     }
                 }
 
-                // Metas de Hoje — Estilo Apple Inset Grouped com botão pílula lateral
+                // Metas de Hoje (máx. 3 itens para leitura rápida)
                 RunsSectionHeader(
                     title = "Metas de hoje",
-                    subtitle = if (todayGoals.isEmpty()) "Defina seu ritmo" else "$completedToday de ${todayGoals.size} concluídas",
+                    subtitle = if (todayGoals.isEmpty()) "Define o teu ritmo" else "$completedToday de ${todayGoals.size} concluídas",
                     trailing = {
                         TextButton(onClick = onNavigateToHabits, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Ver todas")
+                            Text("Ver tudo")
                         }
                     }
                 )
@@ -704,14 +731,14 @@ fun HomeScreen(
                         EmptyStatePanel(
                             icon = RunsSymbols.FlagSlanted,
                             title = "Nenhuma meta diária ainda",
-                            description = "Adicione uma meta para o Runs celebrar seu progresso em nuvem verde!",
+                            description = "Adiciona uma meta simples para celebrares o teu progresso hoje.",
                             actionLabel = "Criar meta",
                             onAction = onNavigateToHabits
                         )
                     }
                 } else {
                     InsetGroupedSection(modifier = Modifier.runsStaggeredEntrance(2)) {
-                        todayGoals.take(5).forEachIndexed { index, goal ->
+                        todayGoals.take(3).forEachIndexed { index, goal ->
                             if (index > 0) InsetDivider()
                             Row(
                                 modifier = Modifier
@@ -781,6 +808,7 @@ private fun HeaderStatItem(
         Text(
             text = value,
             style = MaterialTheme.typography.headlineSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),

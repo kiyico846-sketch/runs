@@ -89,9 +89,11 @@ fun SettingsScreen(
     // Seções recolhíveis para manter Ajustes minimalista e arejado estilo iOS
     var showProfileEditor by remember { mutableStateOf(false) }
     var showMascotPicker by remember { mutableStateOf(false) }
+    var showAdvancedSecurity by remember { mutableStateOf(false) }
 
     LaunchedEffect(expandPersistenceTrigger) {
         if (expandPersistenceTrigger > 0) {
+            showAdvancedSecurity = true
             listState.animateScrollToItem(4)
         }
     }
@@ -593,144 +595,36 @@ fun SettingsScreen(
             }
         }
 
-        // Inteligência IA Integrada & Assistente do Winners 2.0 (sem MCP/API)
+        // Coach IA & Assistente (1 linha direta)
         item(key = "ai_assistant_section") {
             InsetGroupedSection(
                 title = "Coach IA & Assistente",
-                footer = "O Winners 2.0 usa IA integrada diretamente na app (sem chaves de API nem servidores MCP externos). Definir o Winners como Assistente principal abre o Coach IA pelo gesto do sistema.",
+                footer = "Abre o Coach IA pelo gesto de assistente do telemóvel.",
                 modifier = Modifier.runsStaggeredEntrance(2)
             ) {
                 PermissionActionRow(
                     icon = RunsSymbols.ChatCore,
                     badgeColor = RunsTheme.colors.coach,
                     title = if (state.permissions.isDefaultAssistantHeld) {
-                        "Assistente de IA principal (Ativo)"
+                        "Assistente principal (Ativo)"
                     } else {
-                        "Definir como Assistente de IA principal"
+                        "Definir como Assistente principal"
                     },
                     granted = state.permissions.isDefaultAssistantHeld,
-                    actionText = if (state.permissions.isDefaultAssistantHeld) "Configurado" else "Ativar",
+                    actionText = if (state.permissions.isDefaultAssistantHeld) "Ativo" else "Ativar",
                     onClick = onRequestDefaultAssistant,
                     buttonTestTag = "settings_default_assistant_button"
-                )
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.SyncWaves,
-                    badgeColor = if (state.backgroundProtectionRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
-                    title = "Proteção Winners 24h",
-                    subtitle = if (state.backgroundProtectionRunning) "Ativo · vigia permissões e Modo Sono" else "Serviço em segundo plano pausado",
-                    checked = state.backgroundProtectionEnabled,
-                    onCheckedChange = onToggleBackgroundProtection,
-                    switchTestTag = "settings_bg_protection_switch"
                 )
             }
         }
 
-        // Persistência após reinício & Anti-desinstalação
+        // Segurança & Conta (PIN visível + opções avançadas recolhidas)
         item(key = "persistence_section") {
             InsetGroupedSection(
-                title = "Reinício & Proteção Crítica",
-                footer = "Desativar funções críticas exige digitar 15 frases aleatórias longas sem colar texto. O Modo Sono bloqueia a tela e restringe apps no horário de dormir.",
+                title = "Segurança",
+                footer = "Os modos de proteção e escudos ficam todos reunidos na aba Proteção.",
                 modifier = Modifier.runsStaggeredEntrance(3)
             ) {
-                SettingToggleRow(
-                    icon = RunsSymbols.MoonSleep,
-                    badgeColor = RunsTheme.colors.coach,
-                    title = "Bloquear tela no Modo Sono",
-                    subtitle = if (state.permissions.isDeviceAdminActive) {
-                        "Bloqueia o celular ao iniciar o sono e libera só apps essenciais."
-                    } else {
-                        "Ative o Admin abaixo para bloquear a tela automaticamente ao dormir."
-                    },
-                    checked = state.sleepScreenLockEnabled,
-                    onCheckedChange = onToggleSleepScreenLock,
-                    switchTestTag = "settings_sleep_lock_switch"
-                )
-                InsetDivider()
-                PermissionActionRow(
-                    icon = RunsSymbols.LockArch,
-                    badgeColor = RunsTheme.colors.warning,
-                    title = "Testar bloqueio de tela do Modo Sono",
-                    granted = state.permissions.isDeviceAdminActive,
-                    actionText = "Bloquear",
-                    onClick = onTriggerBedtimeLockNow,
-                    neutralBadge = true
-                )
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.BootArc,
-                    badgeColor = RunsTheme.colors.success,
-                    title = "Reativar ao ligar o celular",
-                    subtitle = "Retoma VPN DNS e Proteção 24h após reinício.",
-                    checked = state.autoStartOnBoot,
-                    onCheckedChange = onToggleAutoStartBoot,
-                    switchTestTag = "settings_autostart_boot_switch"
-                )
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.WindowRestore,
-                    badgeColor = RunsTheme.colors.warning,
-                    title = "Restaurar mascote flutuante",
-                    subtitle = "Reabre o mascote sobre apps após reiniciar.",
-                    checked = state.restoreOverlayOnBoot,
-                    onCheckedChange = onToggleRestoreOverlayBoot,
-                    switchTestTag = "settings_restore_overlay_boot_switch"
-                )
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.BellWave,
-                    badgeColor = Color(0xFF0A84FF),
-                    title = "Aviso de retomada",
-                    subtitle = "Notifica o status da proteção após ligar.",
-                    checked = state.bootNotifyEnabled,
-                    onCheckedChange = onToggleBootNotify,
-                    switchTestTag = "settings_boot_notify_switch"
-                )
-                InsetDivider()
-                PermissionActionRow(
-                    icon = RunsSymbols.KeyTunnel,
-                    badgeColor = Color(0xFF0FB5B0),
-                    title = "VPN sempre ativa do Android",
-                    granted = false,
-                    actionText = "Abrir",
-                    onClick = onOpenVpnSettings,
-                    buttonTestTag = "settings_always_on_vpn_button",
-                    neutralBadge = true
-                )
-                InsetDivider()
-                PermissionActionRow(
-                    icon = RunsSymbols.BatteryCell,
-                    badgeColor = RunsTheme.colors.warning,
-                    title = if (state.permissions.isIgnoringBatteryOptimizations) {
-                        "Bateria sem restrições"
-                    } else {
-                        "Ignorar otimização de bateria"
-                    },
-                    granted = state.permissions.isIgnoringBatteryOptimizations,
-                    actionText = if (state.permissions.isIgnoringBatteryOptimizations) "Gerenciar" else "Liberar",
-                    onClick = onOpenBatterySettings,
-                    buttonTestTag = "settings_battery_opt_button"
-                )
-                InsetDivider()
-                PermissionActionRow(
-                    icon = RunsSymbols.GuardHex,
-                    badgeColor = RunsTheme.colors.success,
-                    title = "Admin do dispositivo (anti-desinstalação)",
-                    granted = state.permissions.isDeviceAdminActive,
-                    actionText = if (state.permissions.isDeviceAdminActive) "Gerenciar" else "Ativar",
-                    onClick = onRequestDeviceAdmin,
-                    buttonTestTag = "settings_device_admin_button"
-                )
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.BellRing,
-                    badgeColor = RunsTheme.colors.danger,
-                    title = "Notificações contextuais",
-                    subtitle = "Alertas de foco, sono e segurança.",
-                    checked = state.notificationsEnabled,
-                    onCheckedChange = onToggleNotifications
-                )
-                InsetDivider()
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -741,13 +635,12 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     ) {
-                        SettingsIconBadge(RunsSymbols.PadlockPin, Color(0xFF0A84FF))
+                        SettingsIconBadge(RunsSymbols.PadlockPin, MaterialTheme.colorScheme.primary)
                         Column {
                             Text("PIN de proteção", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = if (state.hasPin) "Ativo · ${state.failedPinAttempts} falha(s)"
-                                else "Protege VPN, boot, mascote e Admin",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                text = if (state.hasPin) "Ativo" else "Impede desligar a proteção por impulso",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -765,26 +658,108 @@ fun SettingsScreen(
                     }
                 }
                 InsetDivider()
-                SettingToggleRow(
+                CollapsibleHeaderRow(
                     icon = RunsSymbols.GuardHex,
                     badgeColor = RunsTheme.colors.coach,
-                    title = "Bloquear página do Winners nos Ajustes",
-                    subtitle = "Impede desativar permissões nos Ajustes e vigia revogações externas (incl. Shizuku/App Ops).",
-                    checked = state.settingsSelfProtectEnabled,
-                    onCheckedChange = onToggleSettingsSelfProtect,
-                    switchTestTag = "settings_self_protect_toggle"
+                    title = "Opções avançadas de segurança",
+                    subtitle = "Reinício automático, bateria e anti-desinstalação",
+                    expanded = showAdvancedSecurity,
+                    onClick = { showAdvancedSecurity = !showAdvancedSecurity }
                 )
-                InsetDivider()
-                PermissionActionRow(
-                    icon = RunsSymbols.LockArch,
-                    badgeColor = RunsTheme.colors.warning,
-                    title = "Desbloquear Ajustes por 5 min",
-                    granted = state.tempSettingsUnlockUntilMs > System.currentTimeMillis(),
-                    actionText = "Liberar",
-                    onClick = onRequestTempSettingsUnlock,
-                    buttonTestTag = "settings_temp_unlock_button",
-                    neutralBadge = true
-                )
+                AnimatedVisibility(visible = showAdvancedSecurity) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.SyncWaves,
+                            badgeColor = if (state.backgroundProtectionRunning) RunsTheme.colors.success else RunsTheme.colors.coach,
+                            title = "Proteção 24h em segundo plano",
+                            subtitle = if (state.backgroundProtectionRunning) "A vigiar permissões e Modo Sono" else "Pausada",
+                            checked = state.backgroundProtectionEnabled,
+                            onCheckedChange = onToggleBackgroundProtection,
+                            switchTestTag = "settings_bg_protection_switch"
+                        )
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.MoonSleep,
+                            badgeColor = RunsTheme.colors.coach,
+                            title = "Bloquear ecrã no Modo Sono",
+                            subtitle = if (state.permissions.isDeviceAdminActive) "Bloqueia automaticamente ao dormir." else "Requer Admin ativo abaixo.",
+                            checked = state.sleepScreenLockEnabled,
+                            onCheckedChange = onToggleSleepScreenLock,
+                            switchTestTag = "settings_sleep_lock_switch"
+                        )
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.BootArc,
+                            badgeColor = RunsTheme.colors.success,
+                            title = "Reativar ao ligar o telemóvel",
+                            subtitle = "Retoma a proteção após reinício.",
+                            checked = state.autoStartOnBoot,
+                            onCheckedChange = onToggleAutoStartBoot,
+                            switchTestTag = "settings_autostart_boot_switch"
+                        )
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.WindowRestore,
+                            badgeColor = RunsTheme.colors.warning,
+                            title = "Restaurar mascote flutuante",
+                            subtitle = "Reabre a mascote após reiniciar.",
+                            checked = state.restoreOverlayOnBoot,
+                            onCheckedChange = onToggleRestoreOverlayBoot,
+                            switchTestTag = "settings_restore_overlay_boot_switch"
+                        )
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.BellWave,
+                            badgeColor = MaterialTheme.colorScheme.primary,
+                            title = "Aviso de retomada",
+                            subtitle = "Notifica quando a proteção volta após ligar.",
+                            checked = state.bootNotifyEnabled,
+                            onCheckedChange = onToggleBootNotify,
+                            switchTestTag = "settings_boot_notify_switch"
+                        )
+                        InsetDivider()
+                        PermissionActionRow(
+                            icon = RunsSymbols.KeyTunnel,
+                            badgeColor = MaterialTheme.colorScheme.primary,
+                            title = "Filtro sempre ativo do Android",
+                            granted = false,
+                            actionText = "Abrir",
+                            onClick = onOpenVpnSettings,
+                            buttonTestTag = "settings_always_on_vpn_button",
+                            neutralBadge = true
+                        )
+                        InsetDivider()
+                        PermissionActionRow(
+                            icon = RunsSymbols.BatteryCell,
+                            badgeColor = RunsTheme.colors.warning,
+                            title = if (state.permissions.isIgnoringBatteryOptimizations) "Bateria sem restrições" else "Liberar bateria",
+                            granted = state.permissions.isIgnoringBatteryOptimizations,
+                            actionText = if (state.permissions.isIgnoringBatteryOptimizations) "Gerir" else "Liberar",
+                            onClick = onOpenBatterySettings,
+                            buttonTestTag = "settings_battery_opt_button"
+                        )
+                        InsetDivider()
+                        PermissionActionRow(
+                            icon = RunsSymbols.GuardHex,
+                            badgeColor = RunsTheme.colors.success,
+                            title = "Anti-desinstalação (Admin)",
+                            granted = state.permissions.isDeviceAdminActive,
+                            actionText = if (state.permissions.isDeviceAdminActive) "Gerir" else "Ativar",
+                            onClick = onRequestDeviceAdmin,
+                            buttonTestTag = "settings_device_admin_button"
+                        )
+                        InsetDivider()
+                        SettingToggleRow(
+                            icon = RunsSymbols.BellRing,
+                            badgeColor = RunsTheme.colors.danger,
+                            title = "Notificações contextuais",
+                            subtitle = "Alertas de foco, sono e segurança.",
+                            checked = state.notificationsEnabled,
+                            onCheckedChange = onToggleNotifications
+                        )
+                    }
+                }
             }
         }
 
@@ -919,27 +894,17 @@ fun SettingsScreen(
             }
         }
 
-        // Permissões Android + Privacidade & Onboarding
+        // App & Privacidade (sem controles duplicados da aba Proteção)
         item(key = "system_privacy_section") {
             InsetGroupedSection(
-                title = "Sistema & Privacidade",
-                footer = "O Runs segue princípios de transparência total: o Escudo de Navegador inspeciona apenas barras de endereço e buscas em navegadores para bloqueio imediato, sem ler senhas ou Configurações do Android.",
+                title = "App & Privacidade",
+                footer = "As tuas escolhas e progresso permanecem sob o teu controlo.",
                 modifier = Modifier.runsStaggeredEntrance(5)
             ) {
                 PermissionActionRow(
-                    icon = RunsSymbols.ShieldHexBold,
-                    badgeColor = RunsTheme.colors.success,
-                    title = "Escudo de navegador (links, buscas e abas)",
-                    granted = state.permissions.isBrowserShieldEnabled,
-                    actionText = if (state.permissions.isBrowserShieldEnabled) "Gerenciar" else "Ativar",
-                    onClick = onOpenBrowserShieldSettings,
-                    buttonTestTag = "settings_browser_shield_button"
-                )
-                InsetDivider()
-                PermissionActionRow(
                     icon = RunsSymbols.UsageBars,
-                    badgeColor = Color(0xFF0A84FF),
-                    title = "Acesso ao uso de apps",
+                    badgeColor = MaterialTheme.colorScheme.primary,
+                    title = "Acesso ao tempo de uso",
                     granted = state.permissions.hasUsageAccess,
                     actionText = "Configurar",
                     onClick = onOpenUsageAccessSettings
@@ -954,9 +919,9 @@ fun SettingsScreen(
                     onClick = onOpenOverlaySettings
                 )
                 InsetDivider()
-                SimpleNavRow(RunsSymbols.EyeOffLine, Color(0xFF64748B), "Resumo de privacidade", onOpenPrivacySummary)
+                SimpleNavRow(RunsSymbols.EyeOffLine, MaterialTheme.colorScheme.onSurfaceVariant, "Resumo de privacidade", onOpenPrivacySummary)
                 InsetDivider()
-                SimpleNavRow(RunsSymbols.ReplayArc, RunsTheme.colors.coach, "Rever boas-vindas do Runs", onReopenOnboarding)
+                SimpleNavRow(RunsSymbols.ReplayArc, RunsTheme.colors.coach, "Refazer teste de vícios", onReopenOnboarding)
             }
         }
     }

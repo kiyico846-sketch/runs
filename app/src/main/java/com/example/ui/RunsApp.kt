@@ -374,7 +374,7 @@ fun RunsApp(
                 onRequestNotifications = ::requestNotificationPermission,
                 onRequestVpn = ::requestToggleVpn,
                 onOpenUsageAccess = ::openUsageAccessSettings,
-                onComplete = { tags, uName, mName, goalMin, distraction, bedStart, bedEnd, enableBed ->
+                onComplete = { tags, uName, mName, goalMin, distraction, bedStart, bedEnd, enableBed, diagnosis, chosenPreset ->
                     viewModel.completeOnboarding(
                         selectedTags = tags,
                         userName = uName,
@@ -384,7 +384,11 @@ fun RunsApp(
                         bedtimeStartHour = bedStart,
                         bedtimeEndHour = bedEnd,
                         enableBedtime = enableBed,
-                        createDailyFocusGoal = true
+                        createDailyFocusGoal = true,
+                        diagnosisScore = diagnosis.score,
+                        diagnosisLevel = diagnosis.level.name,
+                        estimatedDailyHours = diagnosis.estimatedDailyHours,
+                        protectionPreset = chosenPreset
                     )
                 }
             )
@@ -562,6 +566,22 @@ fun RunsApp(
                                             onRequestTempSettingsUnlock = {
                                                 guardWithPin("Desbloquear página do Winners nos Ajustes") {
                                                     viewModel.unlockSettingsTemporarily(5)
+                                                }
+                                            },
+                                            onApplyPreset = { preset ->
+                                                val isDowngradeFromBlindado =
+                                                    state.protectionPreset == com.example.guardian.ProtectionPreset.BLINDADO &&
+                                                        preset != com.example.guardian.ProtectionPreset.BLINDADO &&
+                                                        (state.hasPin || state.settingsSelfProtectEnabled)
+                                                if (isDowngradeFromBlindado) {
+                                                    guardCriticalDisable("Reduzir proteção do modo Blindado para ${preset.labelPt}") {
+                                                        viewModel.applyProtectionPreset(context, preset)
+                                                    }
+                                                } else {
+                                                    viewModel.applyProtectionPreset(context, preset)
+                                                    if (preset.requiresVpn && !state.isVpnActive) {
+                                                        requestToggleVpn()
+                                                    }
                                                 }
                                             }
                                         )
@@ -779,6 +799,7 @@ fun RunsApp(
                         title = title,
                         description = "Digite seu PIN de proteção para autorizar esta alteração.",
                         onVerify = viewModel::verifyPin,
+                        lockoutUntilMs = state.pinLockoutUntilMs,
                         onSuccess = {
                             pendingPinAction = null
                             action()

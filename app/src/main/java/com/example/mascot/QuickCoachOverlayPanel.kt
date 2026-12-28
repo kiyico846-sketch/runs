@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.example.RunsApplication
+import com.example.ai.CoachSecurityGuard
 import com.example.ai.ExecutedCoachAction
 import com.example.ai.UsagePatternAnalyzer
 import com.example.ai.WinnersActionEngine
@@ -435,8 +436,35 @@ class QuickCoachOverlayPanel(
     }
 
     private fun sendPrompt(rawText: String) {
-        val text = rawText.trim()
+        val text = CoachSecurityGuard.sanitizeUserMessage(rawText)
         if (text.isEmpty() || isSending) return
+
+        val threat = CoachSecurityGuard.inspectChatThreat(rawText)
+        if (threat.blocked) {
+            inputField.setText("")
+            messages += MiniMessage(isUser = false, text = threat.safeReplyPt)
+            statusLabel.text = "Pedido bloqueado"
+            onReaction(MascotEmotion.SUSPEITO.name, MascotExpression.ALERT_PULSE.key)
+            renderMessages()
+            scope.launch(Dispatchers.IO) {
+                repo.addAuditLog("SECURITY_BLOCKED", "CHAT_FIREWALL", "Painel rápido bloqueou: ${threat.category}", "BLOCKED")
+                repo.logEvent("TAMPER_DETECTED", "Coach IA", "Tentativa bloqueada (${threat.category})")
+                repo.recordMascotEvent("TAMPER_DETECTED", "SUSPEITO", threat.safeReplyPt, wakeOverlay = false)
+            }
+            return
+        }
+
+        if (!CoachSecurityGuard.chatRateLimiter.tryAcquire()) {
+            val waitSec = CoachSecurityGuard.chatRateLimiter.retryAfterSeconds()
+            messages += MiniMessage(
+                isUser = false,
+                text = "Calma! Aguarda cerca de ${waitSec}s antes de enviar outra mensagem ao Coach."
+            )
+            statusLabel.text = "Aguarda ${waitSec}s"
+            renderMessages()
+            return
+        }
+
         isSending = true
         inputField.setText("")
         sendButton.alpha = 0.55f
@@ -450,13 +478,16 @@ class QuickCoachOverlayPanel(
             try {
                 repo.addCoachMessage("user", text, "OUVINDO")
                 val snapshot = UsagePatternAnalyzer.collectSnapshot(context, currentForegroundPkg)
-                val prompt = buildString {
-                    appendLine("CONTEXTO ATUAL DO UTILIZADOR:")
-                    appendLine(snapshot.toPromptSummary())
-                    appendLine()
-                    appendLine("PEDIDO DO UTILIZADOR (via Mini-Painel flutuante tátil):")
-                    appendLine(text)
+                val historySnippet = messages.dropLast(1).takeLast(4).joinToString("\n") { msg ->
+                    val role = if (msg.isUser) "Utilizador" else "Coach"
+                    "$role: ${CoachSecurityGuard.sanitizeContextValue(msg.text, CoachSecurityGuard.MAX_HISTORY_ENTRY_CHARS)}"
                 }
+                val prompt = CoachSecurityGuard.buildIsolatedCoachPrompt(
+                    contextSummary = snapshot.toPromptSummary(),
+                    recentHistory = historySnippet,
+                    userMessage = text,
+                    extraDirective = "Origem: mini-painel flutuante tátil."
+                )
                 val structured = WinnersAiEngine.askCoachStructured(prompt)
                 val actionResults = WinnersActionEngine.executeActions(context, structured.actions)
                 repo.addCoachMessage("coach", structured.replyPt, structured.mascotEmotion)

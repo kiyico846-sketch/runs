@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.RunsUiState
 import com.example.ui.components.*
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RunsTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,7 +40,9 @@ fun ProgressScreen(
 ) {
     val isDark = RunsTheme.colors.isDark
     val haptics = rememberRunsHaptics()
-    var showComparison by remember { mutableStateOf(true) }
+    var showComparison by remember { mutableStateOf(false) }
+    var showAchievements by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
 
     val labels = remember { buildLast7DayLabels() }
     val curFocus = if (state.weeklyFocusMin.size == 7) state.weeklyFocusMin else List(7) { 0 }
@@ -90,16 +93,25 @@ fun ProgressScreen(
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(bottom = 112.dp + navBottomInset)
     ) {
-        // Cabeçalho Atmosférico em destaque (Progresso como vitrine de produtividade)
+        // Cabeçalho Atmosférico + Gradient Wave
         item {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(heroBrush)
-                    .statusBarsPadding()
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 10.dp, bottom = 32.dp)
             ) {
+                WinnersGradientWaveBackground(
+                    modifier = Modifier.matchParentSize(),
+                    primaryWaveColor = RunsTheme.colors.skyAccent,
+                    secondaryWaveColor = RunsTheme.colors.coach
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 10.dp, bottom = 32.dp)
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,10 +240,14 @@ fun ProgressScreen(
                         }
                         Text(
                             text = "${formatMinutesCompact(totalFocusWeek)}/${formatMinutesCompact(weeklyGoal)}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = Color.White
                         )
                     }
+                }
                 }
             }
         }
@@ -248,9 +264,42 @@ fun ProgressScreen(
                     .padding(top = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Gráfico Detalhado e Interativo de Foco Semanal
+                // 3 KPIs humanos diretos
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .runsStaggeredEntrance(0),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProductivityKpiCard(
+                        icon = RunsSymbols.ClockRing,
+                        accent = MaterialTheme.colorScheme.primary,
+                        label = "Foco",
+                        value = formatMinutesCompact(totalFocusWeek),
+                        subtitle = "últimos 7 dias",
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProductivityKpiCard(
+                        icon = RunsSymbols.GuardHex,
+                        accent = RunsTheme.colors.danger,
+                        label = "Barradas",
+                        value = "$totalBlocksWeek",
+                        subtitle = "tentações",
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProductivityKpiCard(
+                        icon = RunsSymbols.CalendarDot,
+                        accent = RunsTheme.colors.success,
+                        label = "No alvo",
+                        value = "$daysHitGoal/7",
+                        subtitle = "dias",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Gráfico único e limpo de Foco Semanal
                 RunsCard(
-                    modifier = Modifier.runsStaggeredEntrance(0),
+                    modifier = Modifier.runsStaggeredEntrance(1),
                     contentPadding = PaddingValues(18.dp)
                 ) {
                     Row(
@@ -261,7 +310,7 @@ fun ProgressScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Tempo de foco semanal", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Toque em um dia para inspecionar",
+                                text = "Toca num dia para ver detalhes",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -306,228 +355,204 @@ fun ProgressScreen(
                     )
                 }
 
-                // Grade 2x2 de Estatísticas de Produtividade
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .runsStaggeredEntrance(1),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ProductivityKpiCard(
-                        icon = RunsSymbols.ClockRing,
-                        accent = MaterialTheme.colorScheme.primary,
-                        label = "Média diária",
-                        value = formatMinutesCompact(avgDailyMin),
-                        subtitle = "meta ${formatMinutesCompact(dailyGoal)}/dia",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ProductivityKpiCard(
-                        icon = RunsSymbols.CrownPeak,
-                        accent = RunsTheme.colors.warning,
-                        label = "Melhor dia",
-                        value = bestDayLabel,
-                        subtitle = "pico da semana",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .runsStaggeredEntrance(2),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ProductivityKpiCard(
-                        icon = RunsSymbols.CalendarDot,
-                        accent = RunsTheme.colors.success,
-                        label = "Dias na meta",
-                        value = "$daysHitGoal/7",
-                        subtitle = "${((daysHitGoal / 7f) * 100f).toInt()}% de consistência",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ProductivityKpiCard(
-                        icon = RunsSymbols.CompareBars,
-                        accent = RunsTheme.colors.coach,
-                        label = "Vs sem. anterior",
-                        value = when {
-                            totalFocusPrev == 0 -> "—"
-                            focusDelta > 0 -> "+${formatMinutesCompact(focusDelta)}"
-                            focusDelta < 0 -> "-${formatMinutesCompact(abs(focusDelta))}"
-                            else -> "0m"
-                        },
-                        subtitle = if (totalFocusPrev == 0) "aguardando base" else "${formatMinutesCompact(totalFocusPrev)} na ant.",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // Bloqueios DNS (7 dias) com comparativo
-                RunsCard(
-                    modifier = Modifier.runsStaggeredEntrance(3),
-                    contentPadding = PaddingValues(18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Bloqueios DNS", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = when {
-                                    state.totalBlocksPrevWeek == 0 -> "$totalBlocksWeek bloqueios nos últimos 7 dias"
-                                    blocksDelta > 0 -> "$totalBlocksWeek (+$blocksDelta vs sem. anterior)"
-                                    blocksDelta < 0 -> "$totalBlocksWeek (${blocksDelta} vs sem. anterior)"
-                                    else -> "$totalBlocksWeek (igual à semana anterior)"
-                                },
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        StatusPill(label = "VPN local", dotColor = RunsTheme.colors.success)
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    EnhancedBlocksBarChart(
-                        values = curBlocks,
-                        previousValues = prevBlocks
-                    )
-                }
-
                 // Tempo de tela real do aparelho
                 if (!state.permissions.hasUsageAccess) {
-                    Box(modifier = Modifier.runsStaggeredEntrance(4)) {
+                    Box(modifier = Modifier.runsStaggeredEntrance(2)) {
                         EmptyStatePanel(
                             icon = RunsSymbols.DeviceOutline,
-                            title = "Ative o Acesso ao Uso",
-                            description = "O Runs exibe apenas dados reais do seu aparelho. Conceda permissão para ver os apps mais usados hoje.",
-                            actionLabel = "Autorizar acesso",
+                            title = "Ativa o acesso ao uso",
+                            description = "Para veres as apps em que passas mais tempo hoje.",
+                            actionLabel = "Autorizar",
                             onAction = onOpenUsageAccessSettings
                         )
                     }
                 } else if (topUsedApps.isNotEmpty()) {
-                    val maxMin = topUsedApps.maxOf { it.usedTodayMinutes }.coerceAtLeast(1)
-                    InsetGroupedSection(
+                    val totalTodayAppMin = topUsedApps.sumOf { it.usedTodayMinutes }
+                    WinnersSegmentedAllocationTile(
                         title = "Tempo de tela hoje",
-                        modifier = Modifier.runsStaggeredEntrance(4)
+                        totalLabel = formatMinutesCompact(totalTodayAppMin),
+                        slices = topUsedApps.map { app ->
+                            BentoSegmentSlice(
+                                label = app.label,
+                                value = app.usedTodayMinutes,
+                                valueLabel = formatMinutesCompact(app.usedTodayMinutes)
+                            )
+                        },
+                        modifier = Modifier.runsStaggeredEntrance(2)
+                    )
+                }
+
+                // Conquistas (recolhível para encurtar a tela)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            haptics.tick()
+                            showAchievements = !showAchievements
+                        }
+                        .testTag("progress_achievements_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        topUsedApps.forEachIndexed { idx, app ->
+                        Column {
+                            Text(
+                                text = "Conquistas",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "$unlockedCount de ${state.achievements.size} desbloqueadas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showAchievements) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (showAchievements) "Fechar conquistas" else "Ver conquistas",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (showAchievements) {
+                    InsetGroupedSection {
+                        state.achievements.forEachIndexed { idx, ach ->
                             if (idx > 0) InsetDivider()
-                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            val unlocked = ach.unlockedAt != null
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (unlocked) RunsTheme.colors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Text(app.label, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = formatMinutesCompact(app.usedTodayMinutes),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = when (ach.iconKey) {
+                                                "flag" -> RunsSymbols.FlagSlanted
+                                                "timer" -> RunsSymbols.Chronograph
+                                                "flame" -> RunsSymbols.StreakSpark
+                                                "trophy" -> RunsSymbols.MedalHex
+                                                "shield" -> RunsSymbols.GuardHex
+                                                "hub" -> RunsSymbols.HubNodes
+                                                else -> RunsSymbols.PadlockPin
+                                            },
+                                            contentDescription = null,
+                                            tint = if (unlocked) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                LinearProgressIndicator(
-                                    progress = { app.usedTodayMinutes.toFloat() / maxMin.toFloat() },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(999.dp)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ach.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(ach.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
 
-                // Conquistas
-                InsetGroupedSection(
-                    title = "Conquistas ($unlockedCount/${state.achievements.size})",
-                    modifier = Modifier.runsStaggeredEntrance(5)
+                // Histórico recente (recolhível para encurtar a tela)
+                val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            haptics.tick()
+                            showHistory = !showHistory
+                        }
+                        .testTag("progress_history_toggle")
                 ) {
-                    state.achievements.forEachIndexed { idx, ach ->
-                        if (idx > 0) InsetDivider()
-                        val unlocked = ach.unlockedAt != null
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (unlocked) RunsTheme.colors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = when (ach.iconKey) {
-                                            "flag" -> RunsSymbols.FlagSlanted
-                                            "timer" -> RunsSymbols.Chronograph
-                                            "flame" -> RunsSymbols.StreakSpark
-                                            "trophy" -> RunsSymbols.MedalHex
-                                            "shield" -> RunsSymbols.GuardHex
-                                            "hub" -> RunsSymbols.HubNodes
-                                            else -> RunsSymbols.PadlockPin
-                                        },
-                                        contentDescription = null,
-                                        tint = if (unlocked) RunsTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Histórico recente",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "${state.recentEvents.size.coerceAtMost(15)} eventos registados",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showHistory) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (showHistory) "Fechar histórico" else "Ver histórico",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (showHistory) {
+                    InsetGroupedSection {
+                        if (state.recentEvents.isEmpty()) {
+                            Text(
+                                text = "Os eventos registados aparecerão aqui.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        } else {
+                            state.recentEvents.take(12).forEachIndexed { idx, ev ->
+                                if (idx > 0) InsetDivider()
+                                val isBlockEvent = ev.eventType.contains("BLOQ", ignoreCase = true) ||
+                                    ev.target.contains("bloque", ignoreCase = true)
+                                val isFocusEvent = ev.eventType.contains("FOCO", ignoreCase = true) ||
+                                    ev.target.contains("foco", ignoreCase = true)
+                                val badgeColor = when {
+                                    isBlockEvent -> RunsTheme.colors.danger
+                                    isFocusEvent -> RunsTheme.colors.success
+                                    else -> MaterialTheme.colorScheme.primary
                                 }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ach.title, style = MaterialTheme.typography.titleMedium)
-                                Text(ach.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (unlocked) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(RunsTheme.colors.successContainer),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(RunsTheme.colors.success)
+                                            .background(badgeColor)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ev.target, style = MaterialTheme.typography.titleSmall)
+                                        Text(ev.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        text = fmt.format(Date(ev.timestamp)),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = RunsTheme.colors.textTertiary
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Histórico recente
-                val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
-                InsetGroupedSection(title = "Histórico recente") {
-                    if (state.recentEvents.isEmpty()) {
-                        Text(
-                            text = "Os eventos registrados pelo Runs aparecerão aqui em ordem cronológica.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    } else {
-                        state.recentEvents.take(15).forEachIndexed { idx, ev ->
-                            if (idx > 0) InsetDivider()
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(ev.target, style = MaterialTheme.typography.titleSmall)
-                                    Text(ev.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text(
-                                    text = fmt.format(Date(ev.timestamp)),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = RunsTheme.colors.textTertiary
-                                )
                             }
                         }
                     }
@@ -574,6 +599,7 @@ private fun ProductivityKpiCard(
         Text(
             text = value,
             style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),

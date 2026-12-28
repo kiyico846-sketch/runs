@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 data class AppUpdateInfo(
@@ -115,20 +116,40 @@ object AppUpdateChecker {
             return "https://api.github.com/repos/${slug.first}/${slug.second}/releases/latest"
         }
 
-        if (clean.startsWith("https://", ignoreCase = true) && !clean.contains(' ')) {
-            val hostPart = clean.removePrefix("https://").substringBefore('/').substringBefore('?')
-            if (hostPart.contains('.') && hostPart.length >= 4) {
-                return clean
-            }
+        if (isSafeHttpsUrl(clean)) {
+            return clean
         }
         return null
     }
 
+    private val BLOCKED_HOST_NAMES = setOf(
+        "localhost",
+        "localdomain",
+        "ip6-localhost",
+        "appassets.androidplatform.net"
+    )
+    private val RAW_IPV4_REGEX = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
+    private val VALID_PUBLIC_HOST_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+
     fun isSafeHttpsUrl(url: String): Boolean {
         val clean = url.trim()
-        return clean.startsWith("https://", ignoreCase = true) &&
-            !clean.contains(' ') &&
-            clean.length > 10
+        if (clean.length <= 10 || clean.length > 2048) return false
+        if (clean.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) return false
+        val uri = runCatching { URI(clean) }.getOrNull() ?: return false
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (!uri.rawUserInfo.isNullOrEmpty() || clean.substringAfter("://").substringBefore('/').contains('@')) {
+            return false
+        }
+        if (uri.port != -1 && uri.port != 443) return false
+        val host = uri.host?.trim()?.lowercase() ?: return false
+        if (host.isEmpty() || host.length > 253) return false
+        if (host in BLOCKED_HOST_NAMES) return false
+        if (host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localdomain")) {
+            return false
+        }
+        if (host.startsWith("[") || host.contains(':')) return false
+        if (RAW_IPV4_REGEX.matches(host)) return false
+        return VALID_PUBLIC_HOST_REGEX.matches(host)
     }
 
     fun isDirectApkUrl(url: String): Boolean {

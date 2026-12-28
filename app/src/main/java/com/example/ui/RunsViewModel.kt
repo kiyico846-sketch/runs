@@ -9,14 +9,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.RunsApplication
+import com.example.ai.CoachSecurityGuard
 import com.example.ai.ExecutedCoachAction
 import com.example.ai.UsagePatternAnalyzer
 import com.example.ai.WinnersActionEngine
 import com.example.ai.WinnersAiEngine
 import com.example.assistant.RunsAssistantHelper
 import com.example.data.local.*
+import com.example.guardian.AddictionLevel
 import com.example.guardian.InstalledAppInfo
 import com.example.guardian.PinSecurityManager
+import com.example.guardian.ProtectionPreset
 import com.example.guardian.RunsBrowserShieldService
 import com.example.guardian.RunsCoachBackgroundService
 import com.example.guardian.RunsDeviceAdminReceiver
@@ -88,6 +91,10 @@ data class RunsUiState(
     val mascotName: String = "Winners",
     val dailyFocusGoalMinutes: Int = 60,
     val primaryDistraction: String = "",
+    val diagnosisScore: Int = 0,
+    val diagnosisLevel: AddictionLevel? = null,
+    val estimatedDailyHours: Float = 0f,
+    val protectionPreset: ProtectionPreset = ProtectionPreset.EQUILIBRADO,
     val isVpnActive: Boolean = false,
     val vpnDesiredActive: Boolean = false,
     val autoStartOnBoot: Boolean = true,
@@ -97,6 +104,7 @@ data class RunsUiState(
     val blockAdultEnabled: Boolean = true,
     val hasPin: Boolean = false,
     val failedPinAttempts: Int = 0,
+    val pinLockoutUntilMs: Long = 0L,
     val updateSourceUrl: String = "",
     val defaultUpdateRepo: String = BuildConfig.DEFAULT_UPDATE_REPO,
     val effectiveUpdateSource: String = BuildConfig.DEFAULT_UPDATE_REPO,
@@ -245,6 +253,26 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             combine(
+                prefs.diagnosisScore,
+                prefs.diagnosisLevel,
+                prefs.estimatedDailyHours,
+                prefs.protectionPreset
+            ) { score, levelKey, hours, presetKey ->
+                Quad(score, AddictionLevel.fromKey(levelKey), hours, ProtectionPreset.fromKey(presetKey))
+            }.collect { (score, level, hours, preset) ->
+                _uiState.update {
+                    it.copy(
+                        diagnosisScore = score,
+                        diagnosisLevel = level,
+                        estimatedDailyHours = hours,
+                        protectionPreset = preset
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
                 RunsVpnService.isRunning,
                 prefs.vpnDesiredActive,
                 prefs.autoStartOnBoot,
@@ -268,20 +296,26 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.blockAdultEnabled,
                 prefs.hasPin,
                 prefs.failedPinAttempts,
-                prefs.overlayEnabled,
-                prefs.overlaySizeDp
-            ) { adult, hasPin, fails, overlay, size ->
-                Triple(adult to hasPin, fails, overlay to size)
-            }.collect { (pair1, fails, pair2) ->
+                prefs.pinLockoutUntilMs,
+                prefs.overlayEnabled
+            ) { adult, hasPin, fails, lockoutUntil, overlay ->
+                listOf(adult, hasPin, fails, lockoutUntil, overlay)
+            }.collect { vals ->
                 _uiState.update {
                     it.copy(
-                        blockAdultEnabled = pair1.first,
-                        hasPin = pair1.second,
-                        failedPinAttempts = fails,
-                        overlayEnabled = pair2.first,
-                        overlaySizeDp = pair2.second
+                        blockAdultEnabled = vals[0] as Boolean,
+                        hasPin = vals[1] as Boolean,
+                        failedPinAttempts = vals[2] as Int,
+                        pinLockoutUntilMs = vals[3] as Long,
+                        overlayEnabled = vals[4] as Boolean
                     )
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            prefs.overlaySizeDp.collect { size ->
+                _uiState.update { it.copy(overlaySizeDp = size) }
             }
         }
 
@@ -695,6 +729,38 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun applyProtectionPreset(context: Context, preset: ProtectionPreset) {
+        viewModelScope.launch {
+            val appCtx = context.applicationContext
+            prefs.setProtectionPreset(preset.name)
+            prefs.setBlockAdultEnabled(preset.enablesAdultBlock)
+            prefs.setPinterestLinkBlockEnabled(preset.enablesPinterestLinkBlock)
+            prefs.setSettingsSelfProtectEnabled(preset.enablesSettingsSelfProtect)
+            prefs.setAutoStartOnBoot(preset.enablesAutoStartOnBoot)
+            prefs.setMcpServer24hEnabled(preset.enablesBackgroundProtection)
+            prefs.setSleepScreenLockEnabled(preset.enablesSleepScreenLock)
+            prefs.setProactiveMascotEnabled(preset.enablesProactiveMascot)
+
+            if (preset.enablesBackgroundProtection) {
+                RunsCoachBackgroundService.start(appCtx)
+            } else {
+                RunsCoachBackgroundService.stop(appCtx)
+            }
+            if (!preset.requiresVpn && RunsVpnService.isRunning.value) {
+                prefs.setVpnDesiredActive(false)
+                RunsVpnService.stop(appCtx)
+            }
+
+            repo.logEvent("PRESET_APPLIED", "Proteção", "Modo ${preset.labelPt} ativado")
+            repo.recordMascotEvent(
+                trigger = "PROTECTION_CHANGED",
+                emotion = if (preset == ProtectionPreset.BLINDADO) "CELEBRANDO" else "FELIZ",
+                message = "Modo ${preset.labelPt} ativo: ${preset.shortSubtitlePt}."
+            )
+            showToast("Modo ${preset.labelPt} aplicado.")
+        }
+    }
+
     fun setVisualScanIntervalSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(5, 20)
         viewModelScope.launch {
@@ -822,7 +888,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         bedtimeStartHour: Int = 23,
         bedtimeEndHour: Int = 7,
         enableBedtime: Boolean = false,
-        createDailyFocusGoal: Boolean = true
+        createDailyFocusGoal: Boolean = true,
+        diagnosisScore: Int = _uiState.value.diagnosisScore,
+        diagnosisLevel: String = _uiState.value.diagnosisLevel?.name.orEmpty(),
+        estimatedDailyHours: Float = _uiState.value.estimatedDailyHours,
+        protectionPreset: ProtectionPreset = _uiState.value.protectionPreset
     ) {
         val cleanMascot = mascotName.trim().take(24).ifBlank { "Winners" }
         val cleanUser = userName.trim().take(40)
@@ -832,8 +902,24 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 userName = cleanUser,
                 mascotName = cleanMascot,
                 dailyFocusGoalMinutes = dailyFocusGoalMinutes,
-                primaryDistraction = primaryDistraction
+                primaryDistraction = primaryDistraction,
+                diagnosisScore = diagnosisScore,
+                diagnosisLevel = diagnosisLevel,
+                estimatedDailyHours = estimatedDailyHours,
+                protectionPreset = protectionPreset.name
             )
+            // Aplica automaticamente os pré-ajustes do modo escolhido no onboarding
+            prefs.setBlockAdultEnabled(protectionPreset.enablesAdultBlock)
+            prefs.setPinterestLinkBlockEnabled(protectionPreset.enablesPinterestLinkBlock)
+            prefs.setSettingsSelfProtectEnabled(protectionPreset.enablesSettingsSelfProtect)
+            prefs.setAutoStartOnBoot(protectionPreset.enablesAutoStartOnBoot)
+            prefs.setMcpServer24hEnabled(protectionPreset.enablesBackgroundProtection)
+            prefs.setSleepScreenLockEnabled(protectionPreset.enablesSleepScreenLock || enableBedtime)
+            prefs.setProactiveMascotEnabled(protectionPreset.enablesProactiveMascot)
+            if (protectionPreset.enablesBackgroundProtection) {
+                RunsCoachBackgroundService.start(app.applicationContext)
+            }
+
             repo.updateMascotName(cleanMascot)
             repo.upsertBedtimeSchedule(bedtimeStartHour, 0, bedtimeEndHour, 0, enableBedtime)
             repo.syncProfileToCloud(
@@ -856,11 +942,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val greeting = if (cleanUser.isNotBlank()) "Tudo pronto, $cleanUser!" else "Tudo pronto!"
-            val focusText = if (selectedTags.isEmpty()) {
-                "$greeting Estou pronto para caminhar com você."
-            } else {
-                "$greeting Foco em ${selectedTags.take(2).joinToString(" e ")}."
-            }
+            val focusText = "$greeting Modo ${protectionPreset.labelPt} ligado. Vamos recuperar o teu tempo."
             repo.recordMascotEvent("GOAL_COMPLETED", "CELEBRANDO", focusText)
         }
     }
@@ -1560,12 +1642,30 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun verifyPin(pin: String): Boolean {
         val creds = prefs.getPinCredentials() ?: return true
+        val now = System.currentTimeMillis()
+        val lockoutUntil = prefs.getPinLockoutUntilMsSnapshot()
+        if (now < lockoutUntil) {
+            val remSec = PinSecurityManager.remainingLockoutSeconds(lockoutUntil, now)
+            repo.logEvent("TAMPER_DETECTED", "PIN", "Tentativa durante bloqueio temporário (${remSec}s)")
+            showToast("Muitas tentativas incorretas. Aguarda ${remSec}s.")
+            return false
+        }
+        if (!PinSecurityManager.isValidPinFormat(pin)) {
+            return false
+        }
         val ok = PinSecurityManager.verifyPin(pin, creds.first, creds.second)
         if (ok) {
             prefs.setFailedPinAttempts(0)
+            prefs.setPinLockoutUntilMs(0L)
         } else {
             val attempts = _uiState.value.failedPinAttempts + 1
             prefs.setFailedPinAttempts(attempts)
+            val lockMs = PinSecurityManager.lockoutDurationMs(attempts)
+            if (lockMs > 0L) {
+                prefs.setPinLockoutUntilMs(now + lockMs)
+                val sec = (lockMs / 1000L).toInt()
+                showToast("PIN bloqueado por ${sec}s após $attempts falhas.")
+            }
             repo.logEvent("TAMPER_DETECTED", "PIN", "Tentativa incorreta de PIN (#$attempts)")
             if (attempts >= 3) {
                 repo.recordMascotEvent(
@@ -1655,8 +1755,36 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessageToCoach(text: String) {
-        val clean = text.trim()
+        val clean = CoachSecurityGuard.sanitizeUserMessage(text)
         if (clean.isEmpty() || _isCoachBusy.value) return
+
+        val threat = CoachSecurityGuard.inspectChatThreat(text)
+        if (threat.blocked) {
+            viewModelScope.launch {
+                repo.addAuditLog("SECURITY_BLOCKED", "CHAT_FIREWALL", "Chat bloqueou: ${threat.category}", "BLOCKED")
+                repo.logEvent("TAMPER_DETECTED", "Coach IA", "Tentativa bloqueada (${threat.category})")
+                repo.addCoachMessage("coach", threat.safeReplyPt, "SUSPEITO")
+                repo.recordMascotEvent(
+                    trigger = "TAMPER_DETECTED",
+                    emotion = "SUSPEITO",
+                    message = threat.safeReplyPt,
+                    expression = MascotExpression.ALERT_PULSE.key
+                )
+                _coachError.value = threat.safeReplyPt
+            }
+            return
+        }
+
+        if (!CoachSecurityGuard.chatRateLimiter.tryAcquire()) {
+            val waitSec = CoachSecurityGuard.chatRateLimiter.retryAfterSeconds()
+            val msg = "Muitas mensagens seguidas. Aguarda ${waitSec}s antes de enviar novamente."
+            _coachError.value = msg
+            viewModelScope.launch {
+                repo.addAuditLog("SECURITY_BLOCKED", "RATE_LIMIT", "Limite de chat atingido (${waitSec}s)", "RATE_LIMITED")
+            }
+            return
+        }
+
         sendStructuredPromptToCoach(userVisibleText = clean, saveUserBubble = true, extraDirective = null)
     }
 
@@ -1665,9 +1793,11 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         saveUserBubble: Boolean,
         extraDirective: String?
     ) {
+        val safeUserText = CoachSecurityGuard.sanitizeUserMessage(userVisibleText)
+        if (safeUserText.isBlank()) return
         viewModelScope.launch {
             if (saveUserBubble) {
-                repo.addCoachMessage("user", userVisibleText, "OUVINDO")
+                repo.addCoachMessage("user", safeUserText, "OUVINDO")
             }
             _coachError.value = null
             _coachStreamingText.value = ""
@@ -1677,23 +1807,14 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 val snapshot = UsagePatternAnalyzer.collectSnapshot(app)
                 val recentHistory = _uiState.value.coachMessages.takeLast(6).joinToString("\n") { msg ->
                     val role = if (msg.sender == "user") "Utilizador" else "Coach"
-                    "$role: ${msg.content.take(240)}"
+                    "$role: ${CoachSecurityGuard.sanitizeContextValue(msg.content, CoachSecurityGuard.MAX_HISTORY_ENTRY_CHARS)}"
                 }
-                val prompt = buildString {
-                    appendLine("CONTEXTO ATUAL DO UTILIZADOR NO WINNERS:")
-                    appendLine(snapshot.toPromptSummary())
-                    if (recentHistory.isNotBlank()) {
-                        appendLine()
-                        appendLine("Histórico recente:")
-                        appendLine(recentHistory)
-                    }
-                    if (!extraDirective.isNullOrBlank()) {
-                        appendLine()
-                        appendLine("Instrução: $extraDirective")
-                    }
-                    appendLine()
-                    appendLine("Mensagem atual do utilizador: $userVisibleText")
-                }
+                val prompt = CoachSecurityGuard.buildIsolatedCoachPrompt(
+                    contextSummary = snapshot.toPromptSummary(),
+                    recentHistory = recentHistory,
+                    userMessage = safeUserText,
+                    extraDirective = extraDirective
+                )
 
                 val structured = WinnersAiEngine.askCoachStructured(prompt)
                 val actionResults = WinnersActionEngine.executeActions(app, structured.actions)
