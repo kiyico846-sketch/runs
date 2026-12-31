@@ -53,7 +53,9 @@ import com.example.ui.components.PinVerifyDialog
 import com.example.ui.components.PrivacySummarySheet
 import com.example.ui.components.RunsSymbols
 import com.example.ui.components.SetPinDialog
+import com.example.ui.components.TermsAndConditionsSheet
 import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.components.VisualShieldDisclosureDialog
 import com.example.update.AppUpdateChecker
 import com.example.ui.screens.HabitsScreen
 import com.example.ui.screens.HomeScreen
@@ -105,6 +107,8 @@ fun RunsApp(
     var showCoachSheet by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
+    var showTermsSheet by remember { mutableStateOf(false) }
+    var showVisualShieldDisclosure by remember { mutableStateOf(false) }
     var habitsCreateTrigger by remember { mutableIntStateOf(0) }
     var expandPersistenceTrigger by remember { mutableIntStateOf(0) }
     var pendingPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -195,6 +199,10 @@ fun RunsApp(
     }
 
     fun requestStartVisualShield() {
+        if (RunsBrowserShieldService.isAccessibilitySnapshotSupported()) {
+            showVisualShieldDisclosure = true
+            return
+        }
         val mpm = context.getSystemService(MediaProjectionManager::class.java)
         if (mpm == null) {
             viewModel.postToast("Captura de ecrã indisponível neste dispositivo.")
@@ -609,10 +617,6 @@ fun RunsApp(
                                             state = state,
                                             expandPersistenceTrigger = expandPersistenceTrigger,
                                             onSetThemeMode = viewModel::setThemeMode,
-                                            onPreviewEmotion = viewModel::previewEmotion,
-                                            onSetMascotVisualStyle = viewModel::setMascotVisualStyle,
-                                            onTriggerMascotExpression = viewModel::triggerMascotExpression,
-                                            onToggleArmsAndLegs = viewModel::toggleArmsAndLegs,
                                             onToggleOverlay = { enabled ->
                                                 when {
                                                     enabled && !state.permissions.hasOverlayPermission -> openOverlaySettings()
@@ -713,7 +717,9 @@ fun RunsApp(
                                             onUpdateMascotName = viewModel::updateMascotName,
                                             onUpdateDailyFocusGoal = viewModel::updateDailyFocusGoalMinutes,
                                             onReopenOnboarding = viewModel::reopenOnboarding,
-                                            onOpenPrivacySummary = { showPrivacySheet = true }
+                                            onOpenPrivacySummary = { showPrivacySheet = true },
+                                            onOpenTerms = { showTermsSheet = true },
+                                            onAcceptTerms = viewModel::acceptCurrentTerms
                                         )
                                     }
                                 }
@@ -772,6 +778,31 @@ fun RunsApp(
 
                 if (showPrivacySheet) {
                     PrivacySummarySheet(onDismiss = { showPrivacySheet = false })
+                }
+
+                if (showTermsSheet) {
+                    TermsAndConditionsSheet(
+                        acceptedVersion = state.termsAcceptedVersion,
+                        onAccept = viewModel::acceptCurrentTerms,
+                        onDismiss = { showTermsSheet = false }
+                    )
+                }
+
+                if (showVisualShieldDisclosure) {
+                    VisualShieldDisclosureDialog(
+                        isAccessibilityEnabled = state.permissions.isBrowserShieldEnabled,
+                        intervalSeconds = state.visualScanIntervalSeconds,
+                        onConfirm = {
+                            showVisualShieldDisclosure = false
+                            viewModel.startAccessibilityVisualShield(context)
+                        },
+                        onOpenAccessibilitySettings = {
+                            showVisualShieldDisclosure = false
+                            openBrowserShieldSettings()
+                            viewModel.postToast("Ativa a Acessibilidade do Winners e depois toca em Ligar.")
+                        },
+                        onDismiss = { showVisualShieldDisclosure = false }
+                    )
                 }
 
                 if (showSetPinDialog) {

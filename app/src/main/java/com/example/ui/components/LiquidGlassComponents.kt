@@ -1109,79 +1109,6 @@ fun FocusArcGauge(
 }
 
 /**
- * Carrossel em cartões de vidro para selecionar/testar as 11 formas e emoções do Runs
- * (Inspirado no seletor de cartões em camadas e no card @ScalpX).
- */
-@Composable
-fun MascotGlassCardCarousel(
-    selectedEmotion: MascotEmotion,
-    showArmsAndLegs: Boolean,
-    visualStyle: com.example.mascot.MascotVisualStyle = com.example.mascot.MascotVisualStyle.AURA_GLASS,
-    onSelectEmotion: (MascotEmotion) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptics = rememberRunsHaptics()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        MascotEmotion.entries.forEach { emotion ->
-            val selected = emotion == selectedEmotion
-            val interactionSource = remember { MutableInteractionSource() }
-            val scale = rememberPressScale(interactionSource, pressedScale = 0.93f)
-            Surface(
-                modifier = Modifier
-                    .width(106.dp)
-                    .scale(scale)
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = {
-                            haptics.tick()
-                            onSelectEmotion(emotion)
-                        }
-                    )
-                    .testTag("mascot_card_${emotion.name.lowercase()}"),
-                shape = RoundedCornerShape(22.dp),
-                color = if (selected) emotion.ringColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 0.8.dp,
-                    color = if (selected) emotion.ringColor else RunsTheme.colors.border
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    RunsMascot(
-                        emotion = emotion,
-                        size = 64.dp,
-                        showArmsAndLegs = showArmsAndLegs,
-                        visualStyle = visualStyle
-                    )
-                    Text(
-                        text = emotion.labelPt,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = emotion.shapeLabelPt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * Resumo transparente de privacidade no padrão App Store (Guideline 5.1).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1200,29 +1127,29 @@ fun PrivacySummarySheet(onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Privacidade & Transparência",
+                text = "Política de Privacidade",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "O Runs foi desenhado seguindo princípios rígidos de controle do usuário, privacidade local e zero monitoramento oculto.",
+                text = "O Winners v${com.example.data.local.RunsPreferences.CURRENT_TERMS_VERSION} separa claramente o que fica apenas no teu telemóvel, o que é sincronizado na tua conta e o que é analisado pela IA.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             PrivacyBullet(
                 icon = Icons.Outlined.Lock,
-                title = "Dados 100% locais (Offline-first)",
-                body = "Suas metas, hábitos, regras de bloqueio e histórico ficam salvos exclusivamente no banco Room do seu aparelho."
+                title = "Só no teu aparelho (nunca vai para a nuvem)",
+                body = "O teu diagnóstico de vícios (pontuação, nível, horas estimadas e distração principal), hash do PIN, segredos/tokens MCP, histórico DNS bruto e capturas temporárias do ecrã ficam exclusivamente no dispositivo."
             )
             PrivacyBullet(
                 icon = Icons.Outlined.Shield,
-                title = "Transparência da VPN DNS",
-                body = "A VPN local não envia seu histórico de navegação para servidores externos. Apenas domínios permitidos são resolvidos via DNS padrão."
+                title = "Sincronização da tua conta Google (opcional)",
+                body = "Com conta ligada, guardamos preferências de aparência, modo de proteção, mascote, metas, hábitos, agendas, regras de bloqueio e aceite destes termos em acesso privado por utilizador (Firebase Firestore)."
             )
             PrivacyBullet(
                 icon = Icons.Outlined.VisibilityOff,
-                title = "Coach MCP opcional e revogável",
-                body = "Nenhuma informação sai do aparelho sem você configurar um servidor MCP. Alterações sensíveis sempre exigem confirmação manual."
+                title = "Escudo Visual e Coach IA transparentes",
+                body = "No Android 11+, o Escudo Visual faz capturas pontuais em memória (a cada 7–15s, sem gravar ecrã) ignorando bancos e palavras-passe. Mensagens ao Coach e frames pontuais são enviados ao Gemini apenas para análise momentânea, sem armazenamento permanente."
             )
 
             Button(
@@ -1231,6 +1158,7 @@ fun PrivacySummarySheet(onDismiss: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .testTag("privacy_close_button")
             ) {
                 Text("Entendi")
             }

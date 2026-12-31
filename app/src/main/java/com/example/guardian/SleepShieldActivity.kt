@@ -205,7 +205,7 @@ private fun SleepShieldScreen(
             RunsMascot(
                 emotion = MascotEmotion.DORMINDO,
                 size = 144.dp,
-                showArmsAndLegs = true
+                showArmsAndLegs = false
             )
 
             Text(

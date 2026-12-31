@@ -27,8 +27,9 @@ import java.security.MessageDigest
 data class UserProfileDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val accountEmail: String = "",
     val displayName: String = "",
-    val mascotName: String = "Runs",
+    val mascotName: String = "Winners",
     val dailyFocusGoalMinutes: Int = 60,
     val mcpBridgeId: String = "",
     val mcpAgentLink: String = "",
@@ -36,6 +37,24 @@ data class UserProfileDoc(
     val sleepEndHour: Int = 7,
     val sleepModeEnabled: Boolean = false,
     val strictProtectionLocked: Boolean = true,
+    val themeMode: String = "SYSTEM",
+    val protectionPreset: String = "EQUILIBRADO",
+    val mascotEmotion: String = "FELIZ",
+    val mascotVisualStyle: String = "AIMO_FLAT",
+    val showArmsAndLegs: Boolean = false,
+    val selectedFocusTags: List<String> = emptyList(),
+    val visualScanIntervalSeconds: Int = 7,
+    val pinterestLinkBlockEnabled: Boolean = true,
+    val settingsSelfProtectEnabled: Boolean = true,
+    val proactiveMascotEnabled: Boolean = true,
+    val overlayAutoHideEnabled: Boolean = true,
+    val overlayAutoHideSeconds: Int = 8,
+    val notificationsEnabled: Boolean = true,
+    val autoStartOnBoot: Boolean = true,
+    val restoreOverlayOnBoot: Boolean = true,
+    val bootNotifyEnabled: Boolean = true,
+    val termsAcceptedVersion: String = "",
+    val termsAcceptedAt: Timestamp? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
@@ -340,7 +359,8 @@ class RunsCloudRepository(
         sleepStartHour: Int,
         sleepEndHour: Int,
         sleepModeEnabled: Boolean,
-        strictProtectionLocked: Boolean
+        strictProtectionLocked: Boolean,
+        extras: AccountPreferencesPayload
     ): Result<Unit> {
         var path = "users"
         return try {
@@ -349,16 +369,32 @@ class RunsCloudRepository(
             val docRef = userDocRef(uid)
             val safeBridgeId = mcpBridgeId.trim().ifBlank { defaultBridgeId(uid) }.take(64)
             val safeDisplay = displayName.trim().take(80)
-            val safeMascot = mascotName.trim().ifBlank { "Runs" }.take(40)
+            val safeMascot = mascotName.trim().ifBlank { "Winners" }.take(40)
             val safeGoalMin = dailyFocusGoalMinutes.coerceIn(15, 240)
             val safeLink = mcpAgentLink.trim().take(240)
             val safeStart = sleepStartHour.coerceIn(0, 23)
             val safeEnd = sleepEndHour.coerceIn(0, 23)
+            val safeEmail = extras.accountEmail.ifBlank { auth.currentUser?.email.orEmpty() }.trim().take(160)
+            val safeTheme = when (extras.themeMode.uppercase()) {
+                "LIGHT", "DARK", "SYSTEM" -> extras.themeMode.uppercase()
+                else -> "SYSTEM"
+            }
+            val safePreset = when (extras.protectionPreset.uppercase()) {
+                "LEVE", "EQUILIBRADO", "BLINDADO" -> extras.protectionPreset.uppercase()
+                else -> "EQUILIBRADO"
+            }
+            val safeEmotion = extras.mascotEmotion.trim().ifBlank { "FELIZ" }.take(40)
+            val safeStyle = extras.mascotVisualStyle.trim().ifBlank { "AIMO_FLAT" }.take(40)
+            val safeTags = extras.selectedFocusTags.map { it.trim().take(32) }.filter { it.isNotBlank() }.take(12)
+            val safeScanInterval = extras.visualScanIntervalSeconds.coerceIn(5, 20)
+            val safeAutoHideSec = extras.overlayAutoHideSeconds.coerceIn(4, 30)
+            val safeTermsVer = extras.termsAcceptedVersion.trim().take(24)
 
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
+                    "accountEmail" to safeEmail,
                     "displayName" to safeDisplay,
                     "mascotName" to safeMascot,
                     "dailyFocusGoalMinutes" to safeGoalMin,
@@ -368,12 +404,33 @@ class RunsCloudRepository(
                     "sleepEndHour" to safeEnd,
                     "sleepModeEnabled" to sleepModeEnabled,
                     "strictProtectionLocked" to strictProtectionLocked,
+                    "themeMode" to safeTheme,
+                    "protectionPreset" to safePreset,
+                    "mascotEmotion" to safeEmotion,
+                    "mascotVisualStyle" to safeStyle,
+                    "showArmsAndLegs" to extras.showArmsAndLegs,
+                    "selectedFocusTags" to safeTags,
+                    "visualScanIntervalSeconds" to safeScanInterval,
+                    "pinterestLinkBlockEnabled" to extras.pinterestLinkBlockEnabled,
+                    "settingsSelfProtectEnabled" to extras.settingsSelfProtectEnabled,
+                    "proactiveMascotEnabled" to extras.proactiveMascotEnabled,
+                    "overlayAutoHideEnabled" to extras.overlayAutoHideEnabled,
+                    "overlayAutoHideSeconds" to safeAutoHideSec,
+                    "notificationsEnabled" to extras.notificationsEnabled,
+                    "autoStartOnBoot" to extras.autoStartOnBoot,
+                    "restoreOverlayOnBoot" to extras.restoreOverlayOnBoot,
+                    "bootNotifyEnabled" to extras.bootNotifyEnabled,
+                    "termsAcceptedVersion" to safeTermsVer,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (extras.markTermsAcceptedNow || safeTermsVer.isNotBlank()) {
+                    payload["termsAcceptedAt"] = FieldValue.serverTimestamp()
+                }
                 docRef.set(payload).await()
             } else {
-                val updatePayload = mapOf(
+                val updatePayload = mutableMapOf<String, Any>(
+                    "accountEmail" to safeEmail,
                     "displayName" to safeDisplay,
                     "mascotName" to safeMascot,
                     "dailyFocusGoalMinutes" to safeGoalMin,
@@ -383,8 +440,28 @@ class RunsCloudRepository(
                     "sleepEndHour" to safeEnd,
                     "sleepModeEnabled" to sleepModeEnabled,
                     "strictProtectionLocked" to strictProtectionLocked,
+                    "themeMode" to safeTheme,
+                    "protectionPreset" to safePreset,
+                    "mascotEmotion" to safeEmotion,
+                    "mascotVisualStyle" to safeStyle,
+                    "showArmsAndLegs" to extras.showArmsAndLegs,
+                    "selectedFocusTags" to safeTags,
+                    "visualScanIntervalSeconds" to safeScanInterval,
+                    "pinterestLinkBlockEnabled" to extras.pinterestLinkBlockEnabled,
+                    "settingsSelfProtectEnabled" to extras.settingsSelfProtectEnabled,
+                    "proactiveMascotEnabled" to extras.proactiveMascotEnabled,
+                    "overlayAutoHideEnabled" to extras.overlayAutoHideEnabled,
+                    "overlayAutoHideSeconds" to safeAutoHideSec,
+                    "notificationsEnabled" to extras.notificationsEnabled,
+                    "autoStartOnBoot" to extras.autoStartOnBoot,
+                    "restoreOverlayOnBoot" to extras.restoreOverlayOnBoot,
+                    "bootNotifyEnabled" to extras.bootNotifyEnabled,
+                    "termsAcceptedVersion" to safeTermsVer,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (extras.markTermsAcceptedNow) {
+                    updatePayload["termsAcceptedAt"] = FieldValue.serverTimestamp()
+                }
                 docRef.update(updatePayload).await()
             }
             Result.success(Unit)

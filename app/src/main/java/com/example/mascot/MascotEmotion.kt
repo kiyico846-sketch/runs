@@ -1,134 +1,138 @@
 package com.example.mascot
 
 import androidx.compose.ui.graphics.Color
-import com.example.ui.theme.AppleBlueDark
-import com.example.ui.theme.AppleSky
-import com.example.ui.theme.MascotBodyBlack
-import com.example.ui.theme.MascotEyeInk
+import com.example.ui.theme.AppleBlueLight
 import com.example.ui.theme.MascotEyeWhite
 import com.example.ui.theme.RunsAmber
 import com.example.ui.theme.RunsCoral
 import com.example.ui.theme.RunsEmerald
 import com.example.ui.theme.RunsIndigo
 
+/**
+ * Silhueta única e permanente da marca Winners (squircle azul inspirado na logo oficial).
+ * Mantido como enum por compatibilidade com referências existentes.
+ */
 enum class MascotShape {
-    CIRCLE,
-    CLOUD,
-    HEXAGON,
-    SQUIRCLE,
-    TRIANGLE,
-    BURST,
-    DROPLET
+    SQUIRCLE
 }
 
+/**
+ * Estados emocionais da máquina de estados do mascote único Winners.
+ * Todos compartilham o mesmo corpo squircle azul plano e os olhos em cápsula brancos inclinados.
+ *
+ * Os 4 estados centrais (Happy / Suspicious / Sleepy / Celebrating) convivem com os
+ * estados auxiliares de foco e Coach IA na mesma máquina de estados nativa a 60fps.
+ */
 enum class MascotEmotion(
     val labelPt: String,
-    val shapeLabelPt: String,
     val defaultMessage: String,
-    val shape: MascotShape,
     val bodyColor: Color,
     val eyeColor: Color,
-    val ringColor: Color
+    val ringColor: Color,
+    val priority: Int,
+    val autoReturnAfterMs: Long?
 ) {
     FELIZ(
         labelPt = "Feliz",
-        shapeLabelPt = "Orbe",
-        defaultMessage = "Tudo sob controle por aqui. Seguimos firmes!",
-        shape = MascotShape.CIRCLE,
-        bodyColor = MascotBodyBlack,
+        defaultMessage = "Tudo sob controlo por aqui. Seguimos firmes!",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFF38BDF8)
+        ringColor = Color(0xFF38BDF8),
+        priority = 1,
+        autoReturnAfterMs = null
     ),
     CURIOSO(
         labelPt = "Curioso",
-        shapeLabelPt = "Orbe",
         defaultMessage = "Opa! Qual será o nosso próximo desafio de foco?",
-        shape = MascotShape.CIRCLE,
-        bodyColor = Color(0xFF0FB5B0),
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFF5EEAD4)
+        ringColor = Color(0xFF5EEAD4),
+        priority = 3,
+        autoReturnAfterMs = 2200L
     ),
     EMPOLGADO(
         labelPt = "Empolgado",
-        shapeLabelPt = "Hexágono",
-        defaultMessage = "Que sequência incrível! Você está voando!",
-        shape = MascotShape.HEXAGON,
-        bodyColor = RunsAmber,
-        eyeColor = MascotEyeInk,
-        ringColor = Color(0xFFFFD60A)
+        defaultMessage = "Que sequência incrível! Estás imparável!",
+        bodyColor = AppleBlueLight,
+        eyeColor = MascotEyeWhite,
+        ringColor = RunsAmber,
+        priority = 5,
+        autoReturnAfterMs = 3000L
     ),
     CELEBRANDO(
         labelPt = "Celebrando",
-        shapeLabelPt = "Nuvem",
-        defaultMessage = "Mandou muito bem! Mais uma conquista registrada.",
-        shape = MascotShape.CLOUD,
-        bodyColor = RunsEmerald,
+        defaultMessage = "Mandaste muito bem! Mais uma conquista registada.",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFF4ADE80)
+        ringColor = RunsEmerald,
+        priority = 5,
+        autoReturnAfterMs = 3200L
     ),
     PENSANDO(
         labelPt = "Pensando",
-        shapeLabelPt = "Squircle",
-        defaultMessage = "Analisando seu progresso e prioridades do dia...",
-        shape = MascotShape.SQUIRCLE,
-        bodyColor = AppleBlueDark,
+        defaultMessage = "A analisar o teu progresso e prioridades do dia...",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFF60A5FA)
+        ringColor = Color(0xFF60A5FA),
+        priority = 6,
+        autoReturnAfterMs = null
     ),
     FALANDO(
         labelPt = "Falando",
-        shapeLabelPt = "Cápsula",
-        defaultMessage = "Recebi uma orientação nova do seu Coach IA.",
-        shape = MascotShape.SQUIRCLE,
-        bodyColor = RunsIndigo,
+        defaultMessage = "Recebi uma orientação nova do teu Coach IA.",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFFA78BFA)
+        ringColor = RunsIndigo,
+        priority = 4,
+        autoReturnAfterMs = 2600L
     ),
     OUVINDO(
-        labelPt = "Ouvindo",
-        shapeLabelPt = "Círculo",
-        defaultMessage = "Foco ativado. Estou guardando seu silêncio digital.",
-        shape = MascotShape.CIRCLE,
-        bodyColor = MascotBodyBlack,
-        eyeColor = AppleSky,
-        ringColor = Color(0xFF38BDF8)
+        labelPt = "Foco",
+        defaultMessage = "Foco ativo. Estou a guardar o teu silêncio digital.",
+        bodyColor = AppleBlueLight,
+        eyeColor = MascotEyeWhite,
+        ringColor = Color(0xFF38BDF8),
+        priority = 6,
+        autoReturnAfterMs = null
     ),
     SUSPEITO(
         labelPt = "Suspeito",
-        shapeLabelPt = "Triângulo",
-        defaultMessage = "Hmm... detectei uma tentativa de acesso bloqueada.",
-        shape = MascotShape.TRIANGLE,
-        bodyColor = Color(0xFFFF4D7D),
+        defaultMessage = "Hmm... detetei uma tentativa de acesso bloqueada.",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFFFF9EBB)
+        ringColor = Color(0xFFFF6B93),
+        priority = 8,
+        autoReturnAfterMs = 4000L
     ),
     ALERTA(
         labelPt = "Alerta",
-        shapeLabelPt = "Estrela",
-        defaultMessage = "Atenção: verifique o status da sua proteção.",
-        shape = MascotShape.BURST,
-        bodyColor = RunsCoral,
+        defaultMessage = "Atenção: verifica o estado da tua proteção.",
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFFFF8A80)
+        ringColor = RunsCoral,
+        priority = 10,
+        autoReturnAfterMs = 3500L
     ),
     TRISTE(
         labelPt = "Triste",
-        shapeLabelPt = "Gota",
         defaultMessage = "Senti falta do nosso ritmo hoje. Vamos retomar devagar?",
-        shape = MascotShape.DROPLET,
-        bodyColor = Color(0xFF475569),
+        bodyColor = AppleBlueLight,
         eyeColor = MascotEyeWhite,
-        ringColor = Color(0xFF64748B)
+        ringColor = Color(0xFF94A3B8),
+        priority = 4,
+        autoReturnAfterMs = 3000L
     ),
     DORMINDO(
-        labelPt = "Dormindo",
-        shapeLabelPt = "Nuvem",
+        labelPt = "A dormir",
         defaultMessage = "Hora de descansar a mente. Amanhã continuamos.",
-        shape = MascotShape.CLOUD,
-        bodyColor = Color(0xFF171A2E),
-        eyeColor = Color(0xFFE0E7FF),
-        ringColor = Color(0xFF818CF8)
+        bodyColor = AppleBlueLight,
+        eyeColor = MascotEyeWhite,
+        ringColor = Color(0xFF818CF8),
+        priority = 2,
+        autoReturnAfterMs = null
     );
+
+    val shape: MascotShape get() = MascotShape.SQUIRCLE
 
     companion object {
         fun fromKey(key: String?): MascotEmotion {
@@ -137,68 +141,97 @@ enum class MascotEmotion(
     }
 }
 
-enum class MascotVisualStyle(val key: String, val labelPt: String, val subtitlePt: String) {
-    AURA_GLASS(
-        key = "AURA_GLASS",
-        labelPt = "Aura Vítreo",
-        subtitlePt = "Estilo AIMO Pro com brilho gradiente e halo"
-    ),
-    AIMO_FLAT(
-        key = "AIMO_FLAT",
-        labelPt = "AIMO Flat",
-        subtitlePt = "Silhueta limpa com olhos inclinados e contraste automático"
-    );
+/**
+ * Estilo visual interno fixo do mascote Winners (plano, limpo e consistente com a logo).
+ * Mantido apenas para compatibilidade de dados sincronizados — nunca exposto para troca na UI.
+ */
+enum class MascotVisualStyle(val key: String) {
+    AIMO_FLAT(key = "AIMO_FLAT");
 
     companion object {
-        fun fromKey(key: String?): MascotVisualStyle {
-            return entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: AURA_GLASS
-        }
+        fun fromKey(@Suppress("UNUSED_PARAMETER") key: String?): MascotVisualStyle = AIMO_FLAT
     }
 }
 
-enum class MascotExpression(val key: String, val labelPt: String) {
-    NONE("none", "Natural"),
-    BLINK("blink", "Piscar"),
-    SMILE("smile", "Sorrir"),
-    WINK("wink", "Piscadela"),
-    WAVE("wave", "Acenar"),
-    ALERT_PULSE("alert_pulse", "Alerta");
+enum class MascotExpression(val key: String) {
+    NONE("none"),
+    BLINK("blink"),
+    SMILE("smile"),
+    WINK("wink"),
+    WAVE("wave"),
+    ALERT_PULSE("alert_pulse"),
+    SUSPICIOUS_SQUINT("suspicious_squint"),
+    SLEEP_DRIFT("sleep_drift");
 
     companion object {
         fun fromKey(key: String?): MascotExpression {
-            return entries.firstOrNull { it.key.equals(key, ignoreCase = true) || it.name.equals(key, ignoreCase = true) } ?: NONE
+            return entries.firstOrNull {
+                it.key.equals(key, ignoreCase = true) || it.name.equals(key, ignoreCase = true)
+            } ?: NONE
         }
     }
 }
 
 /**
- * Contraste automático inspirado no AIMO: corpos luminosos (L > 62%) usam olhos escuros (#10131A),
- * e corpos escuros/saturados usam branco suave (#F6F7FB).
+ * Triggers tipados despachados localmente pelos serviços, ViewModel e repositório do Android.
  */
-fun aimoContrastEyeColor(bodyColor: Color): Color {
-    val max = maxOf(bodyColor.red, bodyColor.green, bodyColor.blue)
-    val min = minOf(bodyColor.red, bodyColor.green, bodyColor.blue)
-    val lightness = (max + min) / 2f
-    return if (lightness > 0.62f) Color(0xFF10131A) else Color(0xFFF6F7FB)
+enum class MascotTrigger(val key: String) {
+    APP_BLOCKED("APP_BLOCKED"),
+    DOMAIN_BLOCKED("DOMAIN_BLOCKED"),
+    VISUAL_ADULT_BLOCKED("VISUAL_ADULT_BLOCKED"),
+    VISUAL_SUGGESTIVE_WARNING("VISUAL_SUGGESTIVE_WARNING"),
+    PINTEREST_LINK_BLOCKED("PINTEREST_LINK_BLOCKED"),
+    TAMPER_DETECTED("TAMPER_DETECTED"),
+    TAMPER_BLOCKED("TAMPER_BLOCKED"),
+    LIMIT_EXCEEDED("LIMIT_EXCEEDED"),
+    GOAL_COMPLETED("GOAL_COMPLETED"),
+    FOCUS_COMPLETED("FOCUS_COMPLETED"),
+    HABIT_COMPLETED("HABIT_COMPLETED"),
+    STREAK_MILESTONE("STREAK_MILESTONE"),
+    FOCUS_STARTED("FOCUS_STARTED"),
+    FOCUS_STOPPED("FOCUS_STOPPED"),
+    BEDTIME_STARTED("BEDTIME_STARTED"),
+    COACH_MESSAGE_RECEIVED("COACH_MESSAGE_RECEIVED"),
+    AI_THINKING("AI_THINKING"),
+    MCP_SYNCING("MCP_SYNCING"),
+    INTERACTION_TAP("INTERACTION_TAP"),
+    RULE_UPDATED("RULE_UPDATED"),
+    RESET_IDLE("RESET_IDLE");
+
+    companion object {
+        fun fromKey(key: String?): MascotTrigger? =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
+    }
 }
 
+data class MascotTransition(
+    val emotion: MascotEmotion,
+    val expression: MascotExpression,
+    val wakeOverlay: Boolean,
+    val autoReturnAfterMs: Long?
+)
+
 /**
- * Máquina de estados local da mascote Winners.
- * Funciona 100% offline para transições instantâneas.
+ * Máquina de estados local do mascote Winners (estilo Rive, 100% offline).
+ *
+ * Resolve estado alvo, expressão física imediata, prioridade de sobreposição e
+ * tempo de retorno automático ao estado base [MascotEmotion.FELIZ].
  */
 object MascotStateMachine {
     fun emotionForEvent(event: String): MascotEmotion {
         return when (event.uppercase()) {
-            "APP_BLOCKED", "DOMAIN_BLOCKED" -> MascotEmotion.SUSPEITO
-            "GOAL_COMPLETED", "FOCUS_COMPLETED" -> MascotEmotion.CELEBRANDO
-            "HABIT_COMPLETED" -> MascotEmotion.CELEBRANDO
+            "APP_BLOCKED", "DOMAIN_BLOCKED", "VISUAL_SUGGESTIVE_WARNING" -> MascotEmotion.SUSPEITO
+            "GOAL_COMPLETED", "FOCUS_COMPLETED", "HABIT_COMPLETED" -> MascotEmotion.CELEBRANDO
             "STREAK_MILESTONE" -> MascotEmotion.EMPOLGADO
             "FOCUS_STARTED" -> MascotEmotion.OUVINDO
+            "FOCUS_STOPPED" -> MascotEmotion.CURIOSO
             "BEDTIME_STARTED" -> MascotEmotion.DORMINDO
             "COACH_MESSAGE_RECEIVED" -> MascotEmotion.FALANDO
             "AI_THINKING", "MCP_SYNCING" -> MascotEmotion.PENSANDO
-            "TAMPER_DETECTED", "LIMIT_EXCEEDED" -> MascotEmotion.ALERTA
+            "TAMPER_DETECTED", "TAMPER_BLOCKED", "LIMIT_EXCEEDED",
+            "VISUAL_ADULT_BLOCKED", "PINTEREST_LINK_BLOCKED" -> MascotEmotion.ALERTA
             "INTERACTION_TAP" -> MascotEmotion.CURIOSO
+            "RESET_IDLE" -> MascotEmotion.FELIZ
             else -> MascotEmotion.FELIZ
         }
     }
@@ -210,7 +243,11 @@ object MascotStateMachine {
             "APP_BLOCKED",
             "DOMAIN_BLOCKED",
             "TAMPER_DETECTED",
+            "TAMPER_BLOCKED",
             "LIMIT_EXCEEDED",
+            "VISUAL_ADULT_BLOCKED",
+            "VISUAL_SUGGESTIVE_WARNING",
+            "PINTEREST_LINK_BLOCKED",
             "COACH_MESSAGE_RECEIVED",
             "BEDTIME_STARTED",
             "REMOTE_ALERT",
@@ -223,13 +260,51 @@ object MascotStateMachine {
         val t = trigger.uppercase()
         val e = emotion.uppercase()
         return when {
-            t in setOf("APP_BLOCKED", "DOMAIN_BLOCKED", "TAMPER_DETECTED", "LIMIT_EXCEEDED", "REMOTE_ALERT") -> MascotExpression.ALERT_PULSE
-            e in setOf("ALERTA", "SUSPEITO") -> MascotExpression.ALERT_PULSE
-            t in setOf("GOAL_COMPLETED", "FOCUS_COMPLETED", "HABIT_COMPLETED", "STREAK_MILESTONE") -> MascotExpression.SMILE
-            e in setOf("CELEBRANDO", "EMPOLGADO") -> MascotExpression.SMILE
+            t in setOf(
+                "TAMPER_DETECTED", "TAMPER_BLOCKED", "LIMIT_EXCEEDED",
+                "VISUAL_ADULT_BLOCKED", "PINTEREST_LINK_BLOCKED", "REMOTE_ALERT"
+            ) || e == "ALERTA" -> MascotExpression.ALERT_PULSE
+            t in setOf("APP_BLOCKED", "DOMAIN_BLOCKED", "VISUAL_SUGGESTIVE_WARNING") ||
+                e == "SUSPEITO" -> MascotExpression.SUSPICIOUS_SQUINT
+            t == "BEDTIME_STARTED" || e == "DORMINDO" -> MascotExpression.SLEEP_DRIFT
+            t in setOf("GOAL_COMPLETED", "FOCUS_COMPLETED", "HABIT_COMPLETED", "STREAK_MILESTONE") ||
+                e in setOf("CELEBRANDO", "EMPOLGADO") -> MascotExpression.SMILE
             t == "INTERACTION_TAP" -> MascotExpression.WINK
-            t == "COACH_MESSAGE_RECEIVED" -> MascotExpression.WAVE
+            t == "COACH_MESSAGE_RECEIVED" || e == "FALANDO" -> MascotExpression.WAVE
             else -> MascotExpression.BLINK
         }
     }
+
+    fun autoReturnAfterMs(emotion: MascotEmotion): Long? = emotion.autoReturnAfterMs
+
+    fun resolveTransition(
+        trigger: String,
+        requestedEmotion: String? = null,
+        requestedExpression: String? = null,
+        wakeOverlayOverride: Boolean? = null
+    ): MascotTransition {
+        val emotion = if (!requestedEmotion.isNullOrBlank()) {
+            MascotEmotion.fromKey(requestedEmotion)
+        } else {
+            emotionForEvent(trigger)
+        }
+        val expression = if (!requestedExpression.isNullOrBlank()) {
+            MascotExpression.fromKey(requestedExpression)
+        } else {
+            expressionForEvent(trigger, emotion.name)
+        }
+        val wakeOverlay = wakeOverlayOverride ?: isInfractionOrUrgentEvent(trigger, emotion.name)
+        return MascotTransition(
+            emotion = emotion,
+            expression = expression,
+            wakeOverlay = wakeOverlay,
+            autoReturnAfterMs = autoReturnAfterMs(emotion)
+        )
+    }
+
+    /**
+     * Indica se um estado transitório pode retornar suavemente para [MascotEmotion.FELIZ]
+     * sem interromper estados contínuos como foco ou sono.
+     */
+    fun shouldAutoReturnToIdle(emotion: MascotEmotion): Boolean = emotion.autoReturnAfterMs != null
 }

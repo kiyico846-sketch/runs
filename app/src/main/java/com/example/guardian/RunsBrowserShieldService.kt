@@ -1,24 +1,38 @@
 package com.example.guardian
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.RunsApplication
+import com.example.ai.VisualVerdict
+import com.example.ai.WinnersAiEngine
 import com.example.data.local.AppLimitEntity
+import com.example.mascot.FloatingMascotOverlayService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Escudo imediato de Navegador, Pinterest e Proteção da página do Winners nos Ajustes:
@@ -67,6 +81,26 @@ class RunsBrowserShieldService : AccessibilityService() {
     @Volatile
     private var lastKnownPkg: String = ""
 
+    private var visualSnapshotJob: Job? = null
+
+    @Volatile
+    private var visualShieldIntervalSec: Int = 7
+
+    @Volatile
+    private var visualShieldPaused: Boolean = false
+
+    @Volatile
+    private var lastSnapshotHash: Long = 0L
+
+    @Volatile
+    private var lastVisualExplicitMs: Long = 0L
+
+    @Volatile
+    private var lastVisualSuggestiveMs: Long = 0L
+
+    @Volatile
+    private var isAnalyzingSnapshot: Boolean = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -105,6 +139,22 @@ class RunsBrowserShieldService : AccessibilityService() {
         scope.launch {
             app.preferences.tempSettingsUnlockUntilMs.collect { untilMs ->
                 tempSettingsUnlockUntilMs = untilMs
+            }
+        }
+        scope.launch {
+            app.preferences.visualScanIntervalSeconds.collect { sec ->
+                visualShieldIntervalSec = sec.coerceIn(7, 20)
+            }
+        }
+        scope.launch {
+            app.preferences.visualShieldDesired.collect { desired ->
+                if (desired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (visualSnapshotJob?.isActive != true) {
+                        startSnapshotLoop()
+                    }
+                } else if (!desired) {
+                    stopSnapshotLoop(updatePrefs = false)
+                }
             }
         }
     }
@@ -479,11 +529,247 @@ class RunsBrowserShieldService : AccessibilityService() {
             lower == "pesquisar no google"
     }
 
+    private fun startSnapshotLoop() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (visualSnapshotJob?.isActive == true) return
+        visualShieldPaused = false
+        WinnersVisualShieldService.updateExternalStatus {
+            it.copy(
+                isRunning = true,
+                isPaused = false,
+                mode = VisualShieldMode.ACCESSIBILITY_SNAPSHOT,
+                lastError = null
+            )
+        }
+        visualSnapshotJob = scope.launch {
+            while (isActive) {
+                val intervalMs = (visualShieldIntervalSec.coerceIn(7, 20) * 1000L)
+                delay(intervalMs)
+                if (visualShieldPaused || isAnalyzingSnapshot) continue
+                if (!shouldCaptureCurrentScreen()) continue
+                triggerSingleAccessibilitySnapshot()
+            }
+        }
+    }
+
+    private fun stopSnapshotLoop(updatePrefs: Boolean) {
+        visualSnapshotJob?.cancel()
+        visualSnapshotJob = null
+        visualShieldPaused = false
+        isAnalyzingSnapshot = false
+        lastSnapshotHash = 0L
+        WinnersVisualShieldService.updateExternalStatus { current ->
+            if (current.mode == VisualShieldMode.ACCESSIBILITY_SNAPSHOT) {
+                current.copy(isRunning = false, isPaused = false, lastError = null)
+            } else current
+        }
+        if (updatePrefs) {
+            scope.launch {
+                (applicationContext as RunsApplication).preferences.setVisualShieldDesired(false)
+            }
+        }
+    }
+
+    private fun toggleSnapshotPause() {
+        val next = !visualShieldPaused
+        visualShieldPaused = next
+        WinnersVisualShieldService.updateExternalStatus {
+            if (it.mode == VisualShieldMode.ACCESSIBILITY_SNAPSHOT) {
+                it.copy(isPaused = next)
+            } else it
+        }
+    }
+
+    private fun shouldCaptureCurrentScreen(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) return false
+        val km = getSystemService(KeyguardManager::class.java)
+        if (km != null && km.isKeyguardLocked) return false
+        val pkg = currentForegroundPackage
+        if (pkg.isBlank() || pkg == packageName) return false
+        if (pkg in SYSTEM_EXCLUDED_PACKAGES || pkg in SETTINGS_PACKAGES) return false
+        return true
+    }
+
+    private fun triggerSingleAccessibilitySnapshot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        isAnalyzingSnapshot = true
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val hwBuffer = screenshot.hardwareBuffer
+                        val colorSpace = screenshot.colorSpace
+                        val scaledBitmap: Bitmap? = try {
+                            val wrapped = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                            val software = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                            wrapped?.recycle()
+                            software?.let { scaleDownSnapshot(it, maxDim = 512) }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Snapshot conversion failed", e)
+                            null
+                        } finally {
+                            runCatching { hwBuffer.close() }
+                        }
+
+                        if (scaledBitmap == null) {
+                            isAnalyzingSnapshot = false
+                            return
+                        }
+
+                        scope.launch {
+                            try {
+                                val frameHash = computeSnapshotHash(scaledBitmap)
+                                if (frameHash == lastSnapshotHash) {
+                                    return@launch
+                                }
+                                lastSnapshotHash = frameHash
+                                analyzeSnapshotBitmap(scaledBitmap)
+                            } finally {
+                                runCatching { scaledBitmap.recycle() }
+                                isAnalyzingSnapshot = false
+                            }
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        isAnalyzingSnapshot = false
+                        when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT,
+                            ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> Unit
+                            ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> {
+                                // App bancária ou janela protegida pelo sistema: ignora silenciosamente.
+                            }
+                            else -> {
+                                WinnersVisualShieldService.updateExternalStatus {
+                                    it.copy(
+                                        lastCheckedAtMs = System.currentTimeMillis(),
+                                        lastError = "Leitura pontual pausada temporariamente."
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "takeScreenshot threw", e)
+            isAnalyzingSnapshot = false
+        }
+    }
+
+    private suspend fun analyzeSnapshotBitmap(bitmap: Bitmap) {
+        val app = applicationContext as RunsApplication
+        try {
+            val analysis = WinnersAiEngine.analyzeScreenFrame(bitmap)
+            val now = System.currentTimeMillis()
+            val fgPkg = currentForegroundPackage.ifBlank { "Ecrã atual" }
+
+            WinnersVisualShieldService.updateExternalStatus {
+                it.copy(
+                    isRunning = true,
+                    isPaused = visualShieldPaused,
+                    mode = VisualShieldMode.ACCESSIBILITY_SNAPSHOT,
+                    lastCheckedAtMs = now,
+                    lastVerdict = analysis.verdict,
+                    lastMessage = analysis.shortMessagePt,
+                    lastError = null
+                )
+            }
+
+            when (analysis.verdict) {
+                VisualVerdict.ADULT_EXPLICIT -> {
+                    if (analysis.confidence >= 60 && now - lastVisualExplicitMs > 4_000L) {
+                        lastVisualExplicitMs = now
+                        WinnersVisualShieldService.updateExternalStatus {
+                            it.copy(blocksToday = it.blocksToday + 1)
+                        }
+                        val msg = analysis.shortMessagePt
+                        enforceBlock(
+                            ruleKind = "visual_adult",
+                            ruleKey = "visual_ai_block",
+                            targetLabel = fgPkg,
+                            reason = msg
+                        )
+                        FloatingMascotOverlayService.wake(
+                            context = this,
+                            emotionKey = "ALERTA",
+                            message = msg,
+                            expressionKey = "alert_pulse"
+                        )
+                        app.repository.logEvent("VISUAL_ADULT_BLOCKED", fgPkg, "IA detetou ${analysis.category} (${analysis.confidence}%)")
+                        app.repository.recordMascotEvent("VISUAL_ADULT_BLOCKED", "ALERTA", msg)
+                        app.repository.addCoachMessage("COACH", msg, "ALERTA")
+                    }
+                }
+
+                VisualVerdict.SUGGESTIVE -> {
+                    if (analysis.confidence >= 65 && now - lastVisualSuggestiveMs > 20_000L) {
+                        lastVisualSuggestiveMs = now
+                        val msg = analysis.shortMessagePt
+                        FloatingMascotOverlayService.wake(
+                            context = this,
+                            emotionKey = "SUSPEITO",
+                            message = msg,
+                            expressionKey = "alert_pulse"
+                        )
+                        app.repository.logEvent("VISUAL_SUGGESTIVE_WARNING", fgPkg, "IA detetou conteúdo sugestivo (${analysis.confidence}%)")
+                        app.repository.recordMascotEvent("VISUAL_SUGGESTIVE_WARNING", "SUSPEITO", msg)
+                        app.repository.addCoachMessage("COACH", msg, "SUSPEITO")
+                    }
+                }
+
+                VisualVerdict.SAFE -> Unit
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Visual snapshot AI error", e)
+            WinnersVisualShieldService.updateExternalStatus {
+                it.copy(
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastError = "Análise visual temporariamente indisponível."
+                )
+            }
+        }
+    }
+
+    private fun scaleDownSnapshot(src: Bitmap, maxDim: Int): Bitmap {
+        val maxSide = max(src.width, src.height)
+        if (maxSide <= maxDim) return src
+        val ratio = maxDim.toFloat() / maxSide.toFloat()
+        val dstW = (src.width * ratio).roundToInt().coerceAtLeast(1)
+        val dstH = (src.height * ratio).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(src, dstW, dstH, true)
+        if (scaled != src) src.recycle()
+        return scaled
+    }
+
+    private fun computeSnapshotHash(bmp: Bitmap): Long {
+        var h = 1125899906842597L
+        val stepX = max(1, bmp.width / 8)
+        val stepY = max(1, bmp.height / 8)
+        var y = 0
+        while (y < bmp.height) {
+            var x = 0
+            while (x < bmp.width) {
+                h = 31L * h + bmp.getPixel(x, y).toLong()
+                x += stepX
+            }
+            y += stepY
+        }
+        return h
+    }
+
     override fun onInterrupt() {
+        stopSnapshotLoop(updatePrefs = false)
         _isConnected.value = false
     }
 
     override fun onDestroy() {
+        stopSnapshotLoop(updatePrefs = false)
         instance = null
         _isConnected.value = false
         scope.cancel()
@@ -491,6 +777,7 @@ class RunsBrowserShieldService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "BrowserShieldSvc"
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
@@ -500,6 +787,28 @@ class RunsBrowserShieldService : AccessibilityService() {
         @Volatile
         var currentForegroundPackage: String = ""
             private set
+
+        fun isAccessibilitySnapshotSupported(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+        fun startAccessibilityVisualShield(): Boolean {
+            val svc = instance ?: return false
+            if (!isAccessibilitySnapshotSupported()) return false
+            svc.startSnapshotLoop()
+            return true
+        }
+
+        fun togglePauseAccessibilityVisualShield(): Boolean {
+            val svc = instance ?: return false
+            svc.toggleSnapshotPause()
+            return true
+        }
+
+        fun stopAccessibilityVisualShield(): Boolean {
+            val svc = instance ?: return false
+            svc.stopSnapshotLoop(updatePrefs = true)
+            return true
+        }
 
         fun enforceVisualBlock(targetLabel: String, reason: String): Boolean {
             val svc = instance ?: return false

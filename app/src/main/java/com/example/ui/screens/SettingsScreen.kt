@@ -25,9 +25,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ThemeMode
-import com.example.mascot.MascotEmotion
-import com.example.mascot.MascotExpression
-import com.example.mascot.MascotVisualStyle
 import com.example.ui.RunsUiState
 import com.example.ui.UpdateDownloadState
 import com.example.ui.components.*
@@ -41,10 +38,6 @@ fun SettingsScreen(
     state: RunsUiState,
     expandPersistenceTrigger: Int = 0,
     onSetThemeMode: (ThemeMode) -> Unit,
-    onPreviewEmotion: (MascotEmotion) -> Unit,
-    onSetMascotVisualStyle: (MascotVisualStyle) -> Unit = {},
-    onTriggerMascotExpression: (MascotExpression) -> Unit = {},
-    onToggleArmsAndLegs: () -> Unit,
     onToggleOverlay: (Boolean) -> Unit,
     onOverlaySizeChange: (Int) -> Unit,
     onSetOverlayAutoHide: (Boolean, Int?) -> Unit = { _, _ -> },
@@ -79,7 +72,9 @@ fun SettingsScreen(
     onUpdateMascotName: (String) -> Unit,
     onUpdateDailyFocusGoal: (Int) -> Unit,
     onReopenOnboarding: () -> Unit,
-    onOpenPrivacySummary: () -> Unit
+    onOpenPrivacySummary: () -> Unit,
+    onOpenTerms: () -> Unit = {},
+    onAcceptTerms: () -> Unit = {}
 ) {
     val haptics = rememberRunsHaptics()
     val listState = rememberLazyListState()
@@ -88,7 +83,6 @@ fun SettingsScreen(
 
     // Seções recolhíveis para manter Ajustes minimalista e arejado estilo iOS
     var showProfileEditor by remember { mutableStateOf(false) }
-    var showMascotPicker by remember { mutableStateOf(false) }
     var showAdvancedSecurity by remember { mutableStateOf(false) }
 
     LaunchedEffect(expandPersistenceTrigger) {
@@ -119,14 +113,20 @@ fun SettingsScreen(
     val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Ios27AmbientOrbBackdrop(
+            primaryOrb = MaterialTheme.colorScheme.primary,
+            secondaryOrb = RunsTheme.colors.skyAccent,
+            tertiaryOrb = RunsTheme.colors.coach
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
         item(key = "header_section") {
             Text(
                 text = "Ajustes",
@@ -330,10 +330,10 @@ fun SettingsScreen(
             }
         }
 
-        // Aparência & Mascote (limpo com badges coloridos estilo iOS)
+        // Aparência & Mascote Flutuante
         item(key = "appearance_section") {
             InsetGroupedSection(
-                title = "Aparência & Companheiro",
+                title = "Aparência & Mascote Flutuante",
                 modifier = Modifier.runsStaggeredEntrance(1)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -361,98 +361,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-                InsetDivider()
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SettingsIconBadge(RunsSymbols.StreakSpark, state.mascotEmotion.ringColor)
-                        Column {
-                            Text("Estilo visual do mascote", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = state.mascotVisualStyle.subtitlePt,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        MascotVisualStyle.entries.forEachIndexed { idx, style ->
-                            SegmentedButton(
-                                selected = state.mascotVisualStyle == style,
-                                onClick = {
-                                    haptics.tick()
-                                    onSetMascotVisualStyle(style)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = MascotVisualStyle.entries.size),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("mascot_style_${style.name.lowercase()}")
-                            ) {
-                                Text(style.labelPt, maxLines = 1)
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val quickExprs = listOf(
-                            MascotExpression.BLINK to "Piscar",
-                            MascotExpression.SMILE to "Sorrir",
-                            MascotExpression.WINK to "Piscadela",
-                            MascotExpression.ALERT_PULSE to "Alerta"
-                        )
-                        quickExprs.forEach { (expr, label) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onTriggerMascotExpression(expr)
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("mascot_expr_${expr.key}")
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-                InsetDivider()
-                CollapsibleHeaderRow(
-                    icon = RunsSymbols.SmileArc,
-                    badgeColor = Color(0xFF0FB5B0),
-                    title = "Mudar mascote",
-                    subtitle = "${state.mascotEmotion.labelPt} · ${state.mascotEmotion.shapeLabelPt}",
-                    expanded = showMascotPicker,
-                    onClick = { showMascotPicker = !showMascotPicker }
-                )
-                AnimatedVisibility(visible = showMascotPicker) {
-                    Column(modifier = Modifier.padding(bottom = 12.dp, start = 8.dp, end = 8.dp)) {
-                        MascotGlassCardCarousel(
-                            selectedEmotion = state.mascotEmotion,
-                            showArmsAndLegs = state.showArmsAndLegs,
-                            visualStyle = state.mascotVisualStyle,
-                            onSelectEmotion = onPreviewEmotion
-                        )
-                    }
-                }
-                InsetDivider()
-                SettingToggleRow(
-                    icon = RunsSymbols.FigureJoint,
-                    badgeColor = RunsTheme.colors.coach,
-                    title = "Braços e pernas articulados",
-                    subtitle = "Membros minimalistas na silhueta do mascote.",
-                    checked = state.showArmsAndLegs,
-                    onCheckedChange = { onToggleArmsAndLegs() }
-                )
                 InsetDivider()
                 SettingToggleRow(
                     icon = RunsSymbols.FloatingWindow,
@@ -894,11 +802,20 @@ fun SettingsScreen(
             }
         }
 
-        // App & Privacidade (sem controles duplicados da aba Proteção)
+        // App & Privacidade (Termos, Privacidade, Sincronização e aceite obrigatório)
         item(key = "system_privacy_section") {
+            val currentTermsVersion = com.example.data.local.RunsPreferences.CURRENT_TERMS_VERSION
+            val syncSubtitle = if (state.isLocalMode) {
+                "Modo local · diagnósticos e preferências só neste aparelho"
+            } else {
+                "Conta sincronizada · diagnósticos ficam só no aparelho"
+            }
+            var localTermsChecked by remember(state.hasAcceptedCurrentTerms) {
+                mutableStateOf(state.hasAcceptedCurrentTerms)
+            }
             InsetGroupedSection(
                 title = "App & Privacidade",
-                footer = "As tuas escolhas e progresso permanecem sob o teu controlo.",
+                footer = syncSubtitle,
                 modifier = Modifier.runsStaggeredEntrance(5)
             ) {
                 PermissionActionRow(
@@ -919,10 +836,68 @@ fun SettingsScreen(
                     onClick = onOpenOverlaySettings
                 )
                 InsetDivider()
-                SimpleNavRow(RunsSymbols.EyeOffLine, MaterialTheme.colorScheme.onSurfaceVariant, "Resumo de privacidade", onOpenPrivacySummary)
+                SimpleNavRow(
+                    icon = RunsSymbols.GuardHex,
+                    badgeColor = MaterialTheme.colorScheme.primary,
+                    title = if (state.hasAcceptedCurrentTerms) "Termos e Condições (Aceite · v$currentTermsVersion)" else "Termos e Condições",
+                    onClick = onOpenTerms,
+                    testTag = "settings_terms_row"
+                )
+                InsetDivider()
+                SimpleNavRow(
+                    icon = RunsSymbols.EyeOffLine,
+                    badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    title = "Política de Privacidade",
+                    onClick = onOpenPrivacySummary,
+                    testTag = "settings_privacy_row"
+                )
+                if (!state.hasAcceptedCurrentTerms) {
+                    InsetDivider()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = localTermsChecked,
+                                onCheckedChange = {
+                                    haptics.tick()
+                                    localTermsChecked = it
+                                },
+                                modifier = Modifier.testTag("settings_terms_checkbox")
+                            )
+                            Text(
+                                text = "Aceito os Termos e a Política de Privacidade (v$currentTermsVersion).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                haptics.confirm()
+                                onAcceptTerms()
+                            },
+                            enabled = localTermsChecked,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_accept_terms_button")
+                        ) {
+                            Text("Confirmar aceite")
+                        }
+                    }
+                }
                 InsetDivider()
                 SimpleNavRow(RunsSymbols.ReplayArc, RunsTheme.colors.coach, "Refazer teste de vícios", onReopenOnboarding)
             }
+        }
         }
     }
 }
@@ -1082,12 +1057,14 @@ private fun SimpleNavRow(
     icon: ImageVector,
     badgeColor: Color,
     title: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    testTag: String? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .let { if (testTag != null) it.testTag(testTag) else it }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

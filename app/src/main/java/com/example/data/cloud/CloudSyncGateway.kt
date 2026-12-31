@@ -39,7 +39,8 @@ interface CloudSyncGateway {
         sleepStartHour: Int,
         sleepEndHour: Int,
         sleepModeEnabled: Boolean,
-        strictProtectionLocked: Boolean
+        strictProtectionLocked: Boolean,
+        extras: AccountPreferencesPayload = AccountPreferencesPayload()
     ): Result<Unit>
 
     suspend fun upsertGoal(
@@ -104,3 +105,25 @@ interface CloudSyncGateway {
         sourceAgent: String = "Winners"
     ): Result<Unit>
 }
+
+data class AccountPreferencesPayload(
+    val accountEmail: String = "",
+    val themeMode: String = "SYSTEM",
+    val protectionPreset: String = "EQUILIBRADO",
+    val mascotEmotion: String = "FELIZ",
+    val mascotVisualStyle: String = "AIMO_FLAT",
+    val showArmsAndLegs: Boolean = false,
+    val selectedFocusTags: List<String> = emptyList(),
+    val visualScanIntervalSeconds: Int = 7,
+    val pinterestLinkBlockEnabled: Boolean = true,
+    val settingsSelfProtectEnabled: Boolean = true,
+    val proactiveMascotEnabled: Boolean = true,
+    val overlayAutoHideEnabled: Boolean = true,
+    val overlayAutoHideSeconds: Int = 8,
+    val notificationsEnabled: Boolean = true,
+    val autoStartOnBoot: Boolean = true,
+    val restoreOverlayOnBoot: Boolean = true,
+    val bootNotifyEnabled: Boolean = true,
+    val termsAcceptedVersion: String = "",
+    val markTermsAcceptedNow: Boolean = false
+)

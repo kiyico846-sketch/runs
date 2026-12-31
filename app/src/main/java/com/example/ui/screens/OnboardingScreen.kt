@@ -4,7 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,12 +33,14 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -53,6 +59,10 @@ import com.example.guardian.AddictionLevel
 import com.example.guardian.ProtectionPreset
 import com.example.mascot.MascotEmotion
 import com.example.mascot.RunsMascot
+import com.example.ui.components.Ios27AmbientOrbBackdrop
+import com.example.ui.components.Ios27FrostedMetricTile
+import com.example.ui.components.Ios27GlassCard
+import com.example.ui.components.Ios27IridescentProgressBar
 import com.example.ui.components.PrivacySummarySheet
 import com.example.ui.components.rememberRunsHaptics
 import com.example.ui.theme.RunsTheme
@@ -77,7 +87,7 @@ private val DIAGNOSIS_QUESTIONS = listOf(
     ),
     DiagnosisQuestion(
         title = "Pegas no telemóvel ao acordar ou de madrugada?",
-        subtitle = "Estes são os momentos em que o cérebro fica mais preso ao ciclo.",
+        subtitle = "São os momentos em que o cérebro fica mais preso ao ciclo.",
         options = listOf(
             "Quase nunca" to "Durmo e acordo em paz",
             "Às vezes" to "Acontece alguns dias por semana",
@@ -97,7 +107,7 @@ private val DIAGNOSIS_QUESTIONS = listOf(
     ),
     DiagnosisQuestion(
         title = "Qual é o teu maior gatilho hoje?",
-        subtitle = "Vamos direcionar o teu Coach IA e a proteção para aqui.",
+        subtitle = "Vamos direcionar o teu Coach IA e o escudo para aqui.",
         options = listOf(
             "Redes & vídeos curtos" to "Reels, TikTok, Shorts e scroll infinito",
             "Conteúdo adulto" to "Bloquear tentações logo na origem",
@@ -107,7 +117,7 @@ private val DIAGNOSIS_QUESTIONS = listOf(
     ),
     DiagnosisQuestion(
         title = "O que mais queres recuperar primeiro?",
-        subtitle = "É a tua bússola quando a vontade de ceder aparecer.",
+        subtitle = "A tua bússola quando a vontade de ceder aparecer.",
         options = listOf(
             "Foco" to "Estudar, trabalhar e acabar o que começo",
             "Sono & energia" to "Acordar descansado e com mente limpa",
@@ -118,8 +128,9 @@ private val DIAGNOSIS_QUESTIONS = listOf(
 )
 
 /**
- * Onboarding focado em consciência dos vícios digitais, diagnóstico real em 1 toque,
- * escolha de 1 entre 3 modos simples de proteção e micro-teste inicial de 20 segundos.
+ * Onboarding iOS 27 Liquid Glass:
+ * fundo orbital atmosférico, cartão central flutuante de pré-visualização em cada etapa,
+ * tipografia editorial SpaceGrotesk à esquerda e CTA pílula de alto contraste.
  */
 @Composable
 fun OnboardingScreen(
@@ -151,7 +162,6 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(0) }
     var questionIndex by remember { mutableIntStateOf(0) }
 
-    // Respostas do diagnóstico rápido
     var dailyHoursChoice by remember { mutableIntStateOf(1) }
     var wakeOrNightChoice by remember { mutableIntStateOf(2) }
     var lossOfControlChoice by remember { mutableIntStateOf(2) }
@@ -186,7 +196,6 @@ fun OnboardingScreen(
         }
     }
 
-    // Estado do micro-teste inicial de 20 segundos
     var testStarted by remember { mutableStateOf(false) }
     var testCompleted by remember { mutableStateOf(false) }
     var testSecondsLeft by remember { mutableIntStateOf(20) }
@@ -224,224 +233,230 @@ fun OnboardingScreen(
     }
 
     BackHandler(enabled = step > 0) {
-        if (step == 1 && questionIndex > 0) {
-            questionIndex -= 1
-        } else {
-            step -= 1
-        }
+        if (step == 1 && questionIndex > 0) questionIndex -= 1 else step -= 1
     }
 
-    val totalDots = 6
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-            MaterialTheme.colorScheme.background
-        )
-    )
+    val orbPrimary = when (step) {
+        2 -> when (diagnosis.level) {
+            AddictionLevel.LEVE -> RunsTheme.colors.success
+            AddictionLevel.MODERADO -> RunsTheme.colors.warning
+            AddictionLevel.ELEVADO, AddictionLevel.CRITICO -> RunsTheme.colors.danger
+        }
+        4 -> if (testCompleted) RunsTheme.colors.success else RunsTheme.colors.coach
+        5 -> RunsTheme.colors.success
+        else -> MaterialTheme.colorScheme.primary
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgBrush)
-            .safeDrawingPadding(),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Ios27AmbientOrbBackdrop(
+            primaryOrb = orbPrimary,
+            secondaryOrb = RunsTheme.colors.coach,
+            tertiaryOrb = RunsTheme.colors.skyAccent
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 540.dp)
-                .padding(horizontal = 22.dp, vertical = 12.dp)
+                .safeDrawingPadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Barra superior minimalista (Voltar + progresso)
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .widthIn(max = 520.dp)
+                    .padding(horizontal = 22.dp, vertical = 10.dp)
             ) {
-                if (step > 0) {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            if (step == 1 && questionIndex > 0) questionIndex -= 1 else step -= 1
-                        },
-                        modifier = Modifier.testTag("onboarding_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Voltar",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(48.dp))
-                }
-
-                // Indicador compacto de passos
+                // Topo limpo com botão circular de vidro + "Saltar"
                 Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    repeat(totalDots) { idx ->
-                        val active = idx <= step
-                        val width = if (idx == step) 22.dp else 7.dp
-                        Box(
+                    if (step > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            border = BorderStroke(0.8.dp, RunsTheme.colors.border),
                             modifier = Modifier
-                                .padding(horizontal = 3.dp)
-                                .height(6.dp)
-                                .width(width)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                .clickable {
+                                    haptics.tick()
+                                    if (step == 1 && questionIndex > 0) questionIndex -= 1 else step -= 1
+                                }
+                                .testTag("onboarding_back_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "Voltar",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                        )
-                    }
-                }
-
-                if (step < 5) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            finishOnboarding()
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("onboarding_skip_all_button")
-                    ) {
-                        Text(
-                            text = "Saltar",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(48.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Conteúdo animado por etapa
-            AnimatedContent(
-                targetState = step,
-                transitionSpec = {
-                    if (targetState > initialState) {
-                        (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(240))) togetherWith
-                            (slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(180)))
+                            }
+                        }
                     } else {
-                        (slideInHorizontally(tween(280)) { -it / 3 } + fadeIn(tween(240))) togetherWith
-                            (slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(180)))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            border = BorderStroke(0.8.dp, RunsTheme.colors.border)
+                        ) {
+                            Text(
+                                text = "WINNERS 2.0.1",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.9.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
-                },
-                modifier = Modifier.weight(1f),
-                label = "onboarding_step"
-            ) { currentStep ->
-                when (currentStep) {
-                    0 -> StepAwaken(
-                        onStartTest = {
-                            haptics.confirm()
-                            questionIndex = 0
-                            step = 1
-                        },
-                        onShowPrivacy = { showPrivacySheet = true }
-                    )
 
-                    1 -> StepDiagnosisQuiz(
-                        questionIndex = questionIndex,
-                        selectedOption = when (questionIndex) {
-                            0 -> dailyHoursChoice
-                            1 -> wakeOrNightChoice
-                            2 -> lossOfControlChoice
-                            3 -> triggerChoice
-                            else -> rewardChoice
-                        },
-                        onSelectOption = { idx ->
-                            haptics.tick()
-                            when (questionIndex) {
-                                0 -> dailyHoursChoice = idx
-                                1 -> wakeOrNightChoice = idx
-                                2 -> lossOfControlChoice = idx
-                                3 -> triggerChoice = idx
-                                else -> rewardChoice = idx
+                    if (step < 5) {
+                        TextButton(
+                            onClick = {
+                                haptics.tick()
+                                finishOnboarding()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("onboarding_skip_all_button")
+                        ) {
+                            Text(
+                                text = "Saltar ›",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(48.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                AnimatedContent(
+                    targetState = step,
+                    transitionSpec = {
+                        if (targetState > initialState) {
+                            (slideInHorizontally(tween(300)) { it / 4 } + fadeIn(tween(240))) togetherWith
+                                (slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(180)))
+                        } else {
+                            (slideInHorizontally(tween(300)) { -it / 4 } + fadeIn(tween(240))) togetherWith
+                                (slideOutHorizontally(tween(220)) { it / 5 } + fadeOut(tween(180)))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "onboarding_ios27_step"
+                ) { currentStep ->
+                    when (currentStep) {
+                        0 -> StepAwakenIos27(
+                            stepIndex = 0,
+                            onStartTest = {
+                                haptics.confirm()
+                                questionIndex = 0
+                                step = 1
+                            },
+                            onShowPrivacy = { showPrivacySheet = true }
+                        )
+
+                        1 -> StepDiagnosisQuizIos27(
+                            questionIndex = questionIndex,
+                            selectedOption = when (questionIndex) {
+                                0 -> dailyHoursChoice
+                                1 -> wakeOrNightChoice
+                                2 -> lossOfControlChoice
+                                3 -> triggerChoice
+                                else -> rewardChoice
+                            },
+                            onSelectOption = { idx ->
+                                haptics.tick()
+                                when (questionIndex) {
+                                    0 -> dailyHoursChoice = idx
+                                    1 -> wakeOrNightChoice = idx
+                                    2 -> lossOfControlChoice = idx
+                                    3 -> triggerChoice = idx
+                                    else -> rewardChoice = idx
+                                }
+                                if (questionIndex < DIAGNOSIS_QUESTIONS.lastIndex) {
+                                    questionIndex += 1
+                                } else {
+                                    step = 2
+                                }
                             }
-                            if (questionIndex < DIAGNOSIS_QUESTIONS.lastIndex) {
-                                questionIndex += 1
-                            } else {
-                                step = 2
+                        )
+
+                        2 -> StepDiagnosisResultIos27(
+                            diagnosis = diagnosis,
+                            onContinue = {
+                                haptics.confirm()
+                                chosenPreset = diagnosis.recommendedPreset
+                                presetInitializedFromDiagnosis = true
+                                step = 3
                             }
-                        }
-                    )
+                        )
 
-                    2 -> StepDiagnosisResult(
-                        diagnosis = diagnosis,
-                        onContinue = {
-                            haptics.confirm()
-                            chosenPreset = diagnosis.recommendedPreset
-                            presetInitializedFromDiagnosis = true
-                            step = 3
-                        }
-                    )
+                        3 -> StepStartingPointIos27(
+                            userName = userName,
+                            onUserNameChange = { userName = it.take(36) },
+                            chosenPreset = chosenPreset,
+                            recommendedPreset = diagnosis.recommendedPreset,
+                            onSelectPreset = {
+                                haptics.tick()
+                                chosenPreset = it
+                            },
+                            enableBedtime = enableBedtime,
+                            onToggleBedtime = {
+                                haptics.tick()
+                                enableBedtime = it
+                            },
+                            onContinue = {
+                                haptics.confirm()
+                                testStarted = false
+                                testCompleted = false
+                                testSecondsLeft = 20
+                                step = 4
+                            }
+                        )
 
-                    3 -> StepStartingPoint(
-                        userName = userName,
-                        onUserNameChange = { userName = it.take(36) },
-                        chosenPreset = chosenPreset,
-                        recommendedPreset = diagnosis.recommendedPreset,
-                        onSelectPreset = {
-                            haptics.tick()
-                            chosenPreset = it
-                        },
-                        enableBedtime = enableBedtime,
-                        onToggleBedtime = {
-                            haptics.tick()
-                            enableBedtime = it
-                        },
-                        onContinue = {
-                            haptics.confirm()
-                            testStarted = false
-                            testCompleted = false
-                            testSecondsLeft = 20
-                            step = 4
-                        }
-                    )
+                        4 -> StepMicroTestIos27(
+                            secondsLeft = testSecondsLeft,
+                            started = testStarted,
+                            completed = testCompleted,
+                            onStart = {
+                                haptics.confirm()
+                                testStarted = true
+                            },
+                            onSkip = {
+                                haptics.tick()
+                                step = 5
+                            },
+                            onContinue = {
+                                haptics.success()
+                                step = 5
+                            }
+                        )
 
-                    4 -> StepMicroTest(
-                        secondsLeft = testSecondsLeft,
-                        started = testStarted,
-                        completed = testCompleted,
-                        onStart = {
-                            haptics.confirm()
-                            testStarted = true
-                        },
-                        onSkip = {
-                            haptics.tick()
-                            step = 5
-                        },
-                        onContinue = {
-                            haptics.success()
-                            step = 5
-                        }
-                    )
-
-                    else -> StepCommitmentReady(
-                        userName = userName.trim(),
-                        diagnosis = diagnosis,
-                        chosenPreset = chosenPreset,
-                        enableBedtime = enableBedtime,
-                        hasNotificationPermission = hasNotificationPermission,
-                        hasVpnActive = hasVpnActive,
-                        hasUsageAccess = hasUsageAccess,
-                        onRequestNotifications = onRequestNotifications,
-                        onRequestVpn = onRequestVpn,
-                        onOpenUsageAccess = onOpenUsageAccess,
-                        onFinish = {
-                            haptics.success()
-                            finishOnboarding()
-                        }
-                    )
+                        else -> StepCommitmentReadyIos27(
+                            userName = userName.trim(),
+                            diagnosis = diagnosis,
+                            chosenPreset = chosenPreset,
+                            enableBedtime = enableBedtime,
+                            hasNotificationPermission = hasNotificationPermission,
+                            hasVpnActive = hasVpnActive,
+                            hasUsageAccess = hasUsageAccess,
+                            onRequestNotifications = onRequestNotifications,
+                            onRequestVpn = onRequestVpn,
+                            onOpenUsageAccess = onOpenUsageAccess,
+                            onFinish = {
+                                haptics.success()
+                                finishOnboarding()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -453,7 +468,59 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun StepAwaken(
+private fun Ios27OnboardingDots(currentStep: Int, totalSteps: Int = 6) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(totalSteps) { idx ->
+            val active = idx == currentStep
+            val past = idx < currentStep
+            Box(
+                modifier = Modifier
+                    .height(5.dp)
+                    .width(if (active) 22.dp else 6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            active -> MaterialTheme.colorScheme.onBackground
+                            past -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        }
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun Ios27ContrastPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = RunsTheme.colors.isDark
+    Button(
+        onClick = onClick,
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (isDark) Color.White else Color(0xFF0A0F1A),
+            contentColor = if (isDark) Color(0xFF090D16) else Color.White
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(56.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+        )
+    }
+}
+
+@Composable
+private fun StepAwakenIos27(
+    stepIndex: Int,
     onStartTest: () -> Unit,
     onShowPrivacy: () -> Unit
 ) {
@@ -461,275 +528,248 @@ private fun StepAwaken(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 18.dp)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Palco flutuante Liquid Glass (estilo Ref 14)
+        Ios27GlassCard(
+            cornerRadius = 32.dp,
+            tintAccent = MaterialTheme.colorScheme.primary,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+            contentPadding = PaddingValues(24.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "DESAFIO CONTRA O VÍCIO DIGITAL",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.9.sp
-                    ),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            RunsMascot(
-                emotion = MascotEmotion.PENSANDO,
-                size = 116.dp
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            Text(
-                text = "O ecrã está a roubar o teu tempo real?",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 36.sp
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Não é falta de força de vontade — as apps são desenhadas para te prender. Em 1 minuto descobres o teu nível de vício e montas o teu escudo.",
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                Box(
+                    modifier = Modifier.size(152.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = RunsTheme.colors.warning.copy(alpha = 0.16f),
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "45d",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = RunsTheme.colors.warning
+                    Box(
+                        modifier = Modifier
+                            .size(144.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                        RunsTheme.colors.coach.copy(alpha = 0.14f),
+                                        Color.Transparent
+                                    )
+                                )
                             )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
+                    )
+                    RunsMascot(emotion = MascotEmotion.PENSANDO, size = 112.dp)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    shape = CircleShape,
+                    color = RunsTheme.colors.warning.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, RunsTheme.colors.warning.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "3 horas por dia no telemóvel",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "45 dias/ano",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = RunsTheme.colors.warning
                         )
                         Text(
-                            text = "Somam mais de 45 dias inteiros por ano perdidos em scroll automático.",
+                            text = "perdidos a 3h/dia no ecrã",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Button(
+        // Bloco editorial alinhado à esquerda (Ref 14)
+        Column(modifier = Modifier.padding(top = 24.dp, bottom = 10.dp)) {
+            Text(
+                text = "Recupera o controlo\ndo teu tempo real.",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 31.sp,
+                    lineHeight = 36.sp
+                ),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "As apps são desenhadas para te prender. Em 1 minuto descobres o teu nível de vício e ativas um escudo simples.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Ios27OnboardingDots(currentStep = stepIndex)
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Ios27ContrastPillButton(
+                text = "Continuar",
                 onClick = onStartTest,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("onboarding_start_test_button")
-            ) {
-                Text(
-                    text = "Descobrir o meu nível (1 min)",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
-            }
+                modifier = Modifier.testTag("onboarding_start_test_button")
+            )
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            TextButton(
-                onClick = onShowPrivacy,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("onboarding_privacy_link")
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "As tuas respostas ficam privadas no dispositivo",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                TextButton(
+                    onClick = onShowPrivacy,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("onboarding_privacy_link")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Privado no teu dispositivo",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun StepDiagnosisQuiz(
+private fun StepDiagnosisQuizIos27(
     questionIndex: Int,
     selectedOption: Int,
     onSelectOption: (Int) -> Unit
 ) {
-    val question = DIAGNOSIS_QUESTIONS[questionIndex]
-    val progress by animateFloatAsState(
-        targetValue = (questionIndex + 1).toFloat() / DIAGNOSIS_QUESTIONS.size.toFloat(),
-        animationSpec = tween(300),
-        label = "quiz_progress"
-    )
+    val progress = (questionIndex + 1).toFloat() / DIAGNOSIS_QUESTIONS.size.toFloat()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 8.dp)
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "DIAGNÓSTICO RÁPIDO",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                ),
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "${questionIndex + 1} de ${DIAGNOSIS_QUESTIONS.size}",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        AnimatedContent(
-            targetState = questionIndex,
-            transitionSpec = {
-                (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(150)))
-            },
-            label = "quiz_question"
-        ) { idx ->
-            val q = DIAGNOSIS_QUESTIONS[idx]
-            Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = q.title,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        lineHeight = 32.sp
+                    text = "DIAGNÓSTICO RÁPIDO",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.primary
                 )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
                 Text(
-                    text = q.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "${questionIndex + 1}/${DIAGNOSIS_QUESTIONS.size}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
 
-                Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    q.options.forEachIndexed { optionIdx, (label, detail) ->
-                        val isSelected = selectedOption == optionIdx && idx == questionIndex
-                        val borderColor by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            label = "opt_border"
-                        )
-                        val containerColor by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            else MaterialTheme.colorScheme.surface,
-                            label = "opt_bg"
-                        )
+            Ios27IridescentProgressBar(
+                progress = progress,
+                startLabel = "Início",
+                endLabel = "Resultado"
+            )
 
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = containerColor,
-                            border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 68.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { onSelectOption(optionIdx) }
-                                .testTag("onboarding_quiz_q${idx}_opt$optionIdx")
-                        ) {
-                            Row(
+            Spacer(modifier = Modifier.height(22.dp))
+
+            AnimatedContent(
+                targetState = questionIndex,
+                transitionSpec = {
+                    (slideInHorizontally(tween(260)) { it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180)) { -it / 4 } + fadeOut(tween(150)))
+                },
+                label = "quiz_q_ios27"
+            ) { idx ->
+                val q = DIAGNOSIS_QUESTIONS[idx]
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = q.title,
+                        style = MaterialTheme.typography.headlineLarge.copy(lineHeight = 32.sp),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = q.subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        q.options.forEachIndexed { optionIdx, (label, detail) ->
+                            val isSelected = selectedOption == optionIdx && idx == questionIndex
+                            val borderColor by animateColorAsState(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else RunsTheme.colors.border,
+                                label = "opt_b"
+                            )
+                            val containerColor by animateColorAsState(
+                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                label = "opt_c"
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = containerColor,
+                                border = BorderStroke(if (isSelected) 1.8.dp else 0.9.dp, borderColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 70.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable { onSelectOption(optionIdx) }
+                                    .testTag("onboarding_quiz_q${idx}_opt$optionIdx")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
-                                        contentDescription = "Selecionado",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = "Selecionado",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -738,12 +778,14 @@ private fun StepDiagnosisQuiz(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Box(modifier = Modifier.padding(top = 18.dp, bottom = 14.dp)) {
+            Ios27OnboardingDots(currentStep = 1)
+        }
     }
 }
 
 @Composable
-private fun StepDiagnosisResult(
+private fun StepDiagnosisResultIos27(
     diagnosis: AddictionDiagnosisResult,
     onContinue: () -> Unit
 ) {
@@ -759,186 +801,127 @@ private fun StepDiagnosisResult(
         AddictionLevel.ELEVADO -> MascotEmotion.SUSPEITO
         AddictionLevel.CRITICO -> MascotEmotion.ALERTA
     }
-    val animatedScore by animateFloatAsState(
-        targetValue = diagnosis.score / 100f,
-        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-        label = "score_anim"
-    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 8.dp)
-        ) {
-            RunsMascot(emotion = mascotEmotion, size = 86.dp)
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Surface(
-                shape = CircleShape,
-                color = accent.copy(alpha = 0.16f)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+            // Cartão principal iridescente com nota grande (Refs 2 e 4)
+            Ios27GlassCard(
+                cornerRadius = 30.dp,
+                tintAccent = accent,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                contentPadding = PaddingValues(20.dp)
             ) {
-                Text(
-                    text = "NÍVEL ${diagnosis.level.labelPt.uppercase()} • ${diagnosis.score}/100",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = accent,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "NÍVEL ${diagnosis.level.labelPt.uppercase()}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "${diagnosis.score}",
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = 52.sp,
+                                    lineHeight = 52.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "/100",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp, start = 4.dp)
+                            )
+                        }
+                    }
+                    RunsMascot(emotion = mascotEmotion, size = 78.dp)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Ios27IridescentProgressBar(
+                    progress = diagnosis.score / 100f,
+                    startLabel = "Leve",
+                    endLabel = "Crítico",
+                    gradientColors = listOf(
+                        RunsTheme.colors.success,
+                        RunsTheme.colors.warning,
+                        accent
+                    )
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = diagnosis.level.headlinePt,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 32.sp
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = diagnosis.level.advicePt,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Barra de intensidade do hábito
-            LinearProgressIndicator(
-                progress = { animatedScore },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(CircleShape),
-                color = accent,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // 2 cartões de impacto real
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                ImpactStatCard(
-                    value = "${diagnosis.wastedDaysPerYear} dias",
-                    label = "perdidos por ano",
-                    sublabel = "A cerca de ${AddictionDiagnosisCalculator.formatDailyHoursPt(diagnosis.estimatedDailyHours)}/dia",
-                    accentColor = accent,
+                Ios27FrostedMetricTile(
+                    icon = Icons.Outlined.Timer,
+                    label = "Perdidos/ano",
+                    value = "${diagnosis.wastedDaysPerYear}d",
+                    subtitle = "${AddictionDiagnosisCalculator.formatDailyHoursPt(diagnosis.estimatedDailyHours)}/dia no ecrã",
+                    accent = accent,
+                    featuredWash = true,
                     modifier = Modifier.weight(1f)
                 )
-                ImpactStatCard(
+                Ios27FrostedMetricTile(
+                    icon = Icons.Outlined.Bolt,
+                    label = "Recuperáveis",
                     value = "+${diagnosis.recoverableHoursPerMonth}h",
-                    label = "recuperáveis/mês",
-                    sublabel = "Para ${diagnosis.desiredReward.lowercase()}",
-                    accentColor = RunsTheme.colors.success,
+                    subtitle = "por mês de vida real",
+                    accent = RunsTheme.colors.success,
                     modifier = Modifier.weight(1f)
                 )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Gatilho principal: ${diagnosis.mainTrigger} • Meta inicial sugerida: ${diagnosis.suggestedDailyFocusMin} min/dia",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 10.dp)
-        ) {
-            Button(
-                onClick = onContinue,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("onboarding_result_continue_button")
-            ) {
-                Text(
-                    text = "Escolher o meu escudo",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImpactStatCard(
-    value: String,
-    label: String,
-    sublabel: String,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(top = 20.dp, bottom = 12.dp)) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = accentColor
+                text = diagnosis.level.headlinePt,
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = sublabel,
-                style = MaterialTheme.typography.bodySmall,
+                text = diagnosis.level.advicePt,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(16.dp))
+            Ios27OnboardingDots(currentStep = 2)
+            Spacer(modifier = Modifier.height(18.dp))
+            Ios27ContrastPillButton(
+                text = "Escolher o meu escudo",
+                onClick = onContinue,
+                modifier = Modifier.testTag("onboarding_result_continue_button")
+            )
         }
     }
 }
 
 @Composable
-private fun StepStartingPoint(
+private fun StepStartingPointIos27(
     userName: String,
     onUserNameChange: (String) -> Unit,
     chosenPreset: ProtectionPreset,
@@ -954,20 +937,20 @@ private fun StepStartingPoint(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.padding(top = 6.dp)) {
+        Column(modifier = Modifier.padding(top = 4.dp)) {
             Text(
-                text = "O teu ponto de partida",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                text = "O teu ponto\nde partida",
+                style = MaterialTheme.typography.displaySmall.copy(lineHeight = 35.sp),
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Escolhe um modo simples — podes mudar ou afinar detalhes quando quiseres.",
+                text = "Um modo simples agora — ajustável sempre que quiseres.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
                 value = userName,
@@ -975,46 +958,54 @@ private fun StepStartingPoint(
                 label = { Text("Como te posso chamar? (opcional)") },
                 placeholder = { Text("Ex.: Tiago") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("onboarding_name_input")
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ProtectionPreset.entries.forEach { preset ->
                     val selected = chosenPreset == preset
                     val recommended = recommendedPreset == preset
-                    val borderColor = if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    else MaterialTheme.colorScheme.surface
+                    val accent = when (preset) {
+                        ProtectionPreset.LEVE -> RunsTheme.colors.coach
+                        ProtectionPreset.EQUILIBRADO -> MaterialTheme.colorScheme.primary
+                        ProtectionPreset.BLINDADO -> RunsTheme.colors.success
+                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = bgColor,
-                        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+                    Ios27GlassCard(
+                        cornerRadius = 24.dp,
+                        tintAccent = if (selected) accent else null,
+                        containerColor = if (selected) MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        contentPadding = PaddingValues(14.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable { onSelectPreset(preset) }
                             .testTag("onboarding_preset_${preset.name.lowercase()}")
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Shield,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = accent.copy(alpha = 0.16f),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Shield,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1022,24 +1013,23 @@ private fun StepStartingPoint(
                                 ) {
                                     Text(
                                         text = preset.labelPt,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (recommended) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            color = accent.copy(alpha = 0.16f)
                                         ) {
                                             Text(
                                                 text = "Para ti",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.primary,
+                                                color = accent,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = preset.shortSubtitlePt,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1048,41 +1038,30 @@ private fun StepStartingPoint(
                             }
                             RadioButton(
                                 selected = selected,
-                                onClick = { onSelectPreset(preset) }
+                                onClick = { onSelectPreset(preset) },
+                                colors = RadioButtonDefaults.colors(selectedColor = accent)
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+            Ios27GlassCard(
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Bedtime,
-                        contentDescription = null,
-                        tint = RunsTheme.colors.coach
-                    )
+                    Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = RunsTheme.colors.coach)
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("Descanso noturno (23h–07h)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Descanso noturno (23h–07h)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Lembra-te de desligar o ecrã de madrugada",
+                            "Ajuda a desligar o ecrã de madrugada",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1096,30 +1075,20 @@ private fun StepStartingPoint(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 10.dp)
-        ) {
-            Button(
+        Column(modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)) {
+            Ios27OnboardingDots(currentStep = 3)
+            Spacer(modifier = Modifier.height(16.dp))
+            Ios27ContrastPillButton(
+                text = "Fazer micro-teste de 20s",
                 onClick = onContinue,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("onboarding_plan_continue_button")
-            ) {
-                Text(
-                    text = "Fazer micro-teste de foco (20s)",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
-            }
+                modifier = Modifier.testTag("onboarding_plan_continue_button")
+            )
         }
     }
 }
 
 @Composable
-private fun StepMicroTest(
+private fun StepMicroTestIos27(
     secondsLeft: Int,
     started: Boolean,
     completed: Boolean,
@@ -1129,16 +1098,22 @@ private fun StepMicroTest(
 ) {
     val progress by animateFloatAsState(
         targetValue = if (completed) 1f else (20 - secondsLeft) / 20f,
-        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-        label = "micro_test_arc"
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "micro_test_arc_ios27"
     )
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val primaryColor = if (completed) RunsTheme.colors.success else MaterialTheme.colorScheme.primary
+    val pulseTransition = rememberInfiniteTransition(label = "breath_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breath_scale"
+    )
 
-    // Ciclo calmo de respiração (inspira 4s / expira 4s)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val accentColor = if (completed) RunsTheme.colors.success else MaterialTheme.colorScheme.primary
     val phaseText = when {
         completed -> "Conseguiste!"
-        !started -> "Pronto?"
+        !started -> "Toca abaixo para iniciar"
         (20 - secondsLeft) % 8 < 4 -> "Inspira fundo..."
         else -> "Expira devagar..."
     }
@@ -1147,167 +1122,150 @@ private fun StepMicroTest(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 12.dp)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Ios27GlassCard(
+            cornerRadius = 32.dp,
+            tintAccent = accentColor,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+            contentPadding = PaddingValues(26.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.14f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SelfImprovement,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "PRIMEIRA VITÓRIA • 20 SEGUNDOS",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        ),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = if (completed) "Acabaste de quebrar o impulso." else "Solta o scroll por 20 segundos.",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = if (completed) {
-                    "É assim que se começa: pequenas pausas conscientes devolvem-te o controlo."
-                } else {
-                    "Fica aqui sem abrir nenhuma app. Sempre que sentires vontade de ceder, o teu Coach ajuda-te assim."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(34.dp))
-
-            Box(
-                modifier = Modifier.size(210.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeWidth = 14.dp.toPx()
-                    val diameter = size.minDimension - strokeWidth
-                    val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-                    drawArc(
-                        color = trackColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = Size(diameter, diameter),
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        color = primaryColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * progress,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = Size(diameter, diameter),
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (completed) {
-                        RunsMascot(emotion = MascotEmotion.CELEBRANDO, size = 84.dp)
-                    } else {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.SelfImprovement,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = accentColor
+                        )
                         Text(
-                            text = "${secondsLeft}s",
-                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "PRIMEIRA VITÓRIA · 20S",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = phaseText,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = primaryColor
-                    )
+                }
+
+                Spacer(modifier = Modifier.height(26.dp))
+
+                val skyAccent = RunsTheme.colors.skyAccent
+                val coachColor = RunsTheme.colors.coach
+                Box(
+                    modifier = Modifier
+                        .size(214.dp)
+                        .scale(if (started && !completed) pulseScale else 1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokeWidth = 14.dp.toPx()
+                        val diameter = size.minDimension - strokeWidth
+                        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = Size(diameter, diameter),
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                listOf(accentColor, skyAccent, coachColor, accentColor)
+                            ),
+                            startAngle = -90f,
+                            sweepAngle = 360f * progress,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = Size(diameter, diameter),
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (completed) {
+                            RunsMascot(emotion = MascotEmotion.CELEBRANDO, size = 86.dp)
+                        } else {
+                            Text(
+                                text = "${secondsLeft}s",
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = 48.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = phaseText,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accentColor,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Column(modifier = Modifier.padding(top = 22.dp, bottom = 10.dp)) {
+            Text(
+                text = if (completed) "Acabaste de quebrar\no impulso." else "Solta o scroll\npor 20 segundos.",
+                style = MaterialTheme.typography.displaySmall.copy(lineHeight = 35.sp),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (completed) "Pequenas pausas conscientes devolvem-te o leme sempre que precisares."
+                else "Fica aqui sem abrir nenhuma app. É assim que o Coach te ajuda a travar recaídas.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Ios27OnboardingDots(currentStep = 4)
+            Spacer(modifier = Modifier.height(18.dp))
+
             when {
-                completed -> {
-                    Button(
-                        onClick = onContinue,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("onboarding_microtest_done_button")
-                    ) {
-                        Text(
-                            text = "Continuar para o meu plano",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
+                completed -> Ios27ContrastPillButton(
+                    text = "Ver o meu plano",
+                    onClick = onContinue,
+                    modifier = Modifier.testTag("onboarding_microtest_done_button")
+                )
                 !started -> {
-                    Button(
+                    Ios27ContrastPillButton(
+                        text = "Iniciar 20 segundos",
                         onClick = onStart,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("onboarding_microtest_start_button")
-                    ) {
-                        Text(
-                            text = "Iniciar 20 segundos agora",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                    TextButton(
-                        onClick = onSkip,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("onboarding_microtest_skip_button")
-                    ) {
-                        Text("Fazer depois", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        modifier = Modifier.testTag("onboarding_microtest_start_button")
+                    )
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(
+                            onClick = onSkip,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_microtest_skip_button")
+                        ) {
+                            Text("Fazer depois", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-                else -> {
-                    OutlinedButton(
-                        onClick = onSkip,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("onboarding_microtest_skip_running_button")
-                    ) {
-                        Text("Saltar e concluir")
-                    }
+                else -> OutlinedButton(
+                    onClick = onSkip,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("onboarding_microtest_skip_running_button")
+                ) {
+                    Text("Saltar e concluir")
                 }
             }
         }
@@ -1315,7 +1273,7 @@ private fun StepMicroTest(
 }
 
 @Composable
-private fun StepCommitmentReady(
+private fun StepCommitmentReadyIos27(
     userName: String,
     diagnosis: AddictionDiagnosisResult,
     chosenPreset: ProtectionPreset,
@@ -1328,7 +1286,7 @@ private fun StepCommitmentReady(
     onOpenUsageAccess: () -> Unit,
     onFinish: () -> Unit
 ) {
-    val greeting = if (userName.isNotBlank()) "Tudo pronto, $userName." else "O teu plano está pronto."
+    val greeting = if (userName.isNotBlank()) "Tudo pronto,\n$userName." else "O teu plano\nestá pronto."
     val needsVpn = chosenPreset.requiresVpn && !hasVpnActive
     val needsNotif = !hasNotificationPermission
     val needsUsage = !hasUsageAccess
@@ -1337,122 +1295,105 @@ private fun StepCommitmentReady(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 12.dp)
-        ) {
-            RunsMascot(emotion = MascotEmotion.CELEBRANDO, size = 102.dp)
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = greeting,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Cada dia longe do scroll automático conta. Eu caminho contigo.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Ios27GlassCard(
+                cornerRadius = 30.dp,
+                tintAccent = RunsTheme.colors.success,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                contentPadding = PaddingValues(20.dp)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SummaryRow("Nível detetado", "${diagnosis.level.labelPt} (${diagnosis.score}/100)")
-                    SummaryRow("Modo de proteção", chosenPreset.labelPt)
-                    SummaryRow("Meta diária de foco", "${diagnosis.suggestedDailyFocusMin} min")
-                    SummaryRow("Descanso noturno", if (enableBedtime) "23h00 – 07h00" else "Desligado")
-                    SummaryRow("Tempo recuperável", "+${diagnosis.recoverableHoursPerMonth}h por mês")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "COMPROMISSO ATIVO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.9.sp
+                            ),
+                            color = RunsTheme.colors.success
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "+${diagnosis.recoverableHoursPerMonth}h/mês",
+                            style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "para ${diagnosis.desiredReward.lowercase()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    RunsMascot(emotion = MascotEmotion.CELEBRANDO, size = 80.dp)
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = RunsTheme.colors.divider)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryRowIos27("Nível detetado", "${diagnosis.level.labelPt} (${diagnosis.score}/100)")
+                    SummaryRowIos27("Modo escolhido", chosenPreset.labelPt)
+                    SummaryRowIos27("Meta diária", "${diagnosis.suggestedDailyFocusMin} min de foco")
+                    SummaryRowIos27("Descanso noturno", if (enableBedtime) "23h00 – 07h00" else "Desligado")
                 }
             }
 
             if (needsVpn || needsNotif || needsUsage) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "Passos opcionais (podes ativar depois em Proteção):",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (needsVpn) {
-                        QuickPermissionRow(
-                            icon = Icons.Outlined.Shield,
-                            label = "Ativar filtro protetor",
-                            onClick = onRequestVpn,
-                            testTag = "onboarding_perm_vpn"
-                        )
+                        QuickPermissionRowIos27(Icons.Outlined.Shield, "Ativar filtro protetor", onRequestVpn, "onboarding_perm_vpn")
                     }
                     if (needsNotif) {
-                        QuickPermissionRow(
-                            icon = Icons.Outlined.NotificationsActive,
-                            label = "Permitir avisos gentis",
-                            onClick = onRequestNotifications,
-                            testTag = "onboarding_perm_notif"
-                        )
+                        QuickPermissionRowIos27(Icons.Outlined.NotificationsActive, "Permitir avisos gentis", onRequestNotifications, "onboarding_perm_notif")
                     }
                     if (needsUsage) {
-                        QuickPermissionRow(
-                            icon = Icons.Outlined.VerifiedUser,
-                            label = "Ver tempo gasto por app",
-                            onClick = onOpenUsageAccess,
-                            testTag = "onboarding_perm_usage"
-                        )
+                        QuickPermissionRowIos27(Icons.Outlined.VerifiedUser, "Ver tempo por app", onOpenUsageAccess, "onboarding_perm_usage")
                     }
                 }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp, bottom = 10.dp)
-        ) {
-            Button(
+        Column(modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)) {
+            Text(
+                text = greeting,
+                style = MaterialTheme.typography.displaySmall.copy(lineHeight = 35.sp),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Cada dia longe do scroll automático conta.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Ios27OnboardingDots(currentStep = 5)
+            Spacer(modifier = Modifier.height(18.dp))
+            Ios27ContrastPillButton(
+                text = "Começar a minha mudança",
                 onClick = onFinish,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("onboarding_finish_button")
-            ) {
-                Text(
-                    text = "Começar a minha mudança",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
-            }
+                modifier = Modifier.testTag("onboarding_finish_button")
+            )
         }
     }
 }
 
 @Composable
-private fun SummaryRow(label: String, value: String) {
+private fun SummaryRowIos27(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
+            value,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -1460,34 +1401,29 @@ private fun SummaryRow(label: String, value: String) {
 }
 
 @Composable
-private fun QuickPermissionRow(
+private fun QuickPermissionRowIos27(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
     testTag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+        border = BorderStroke(0.8.dp, RunsTheme.colors.border),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),

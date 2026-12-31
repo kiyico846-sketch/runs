@@ -62,13 +62,19 @@ fun HabitsScreen(
     val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Ios27AmbientOrbBackdrop(
+            primaryOrb = RunsTheme.colors.skyAccent,
+            secondaryOrb = RunsTheme.colors.coach,
+            tertiaryOrb = RunsTheme.colors.success
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -102,13 +108,10 @@ fun HabitsScreen(
         }
 
         item {
-            RunsCard(
+            Ios27GlassCard(
                 modifier = Modifier.runsStaggeredEntrance(0),
-                borderColor = if (progressRatio >= 0.5f) {
-                    RunsTheme.colors.success.copy(alpha = 0.42f)
-                } else {
-                    RunsTheme.colors.border
-                },
+                cornerRadius = 28.dp,
+                tintAccent = if (progressRatio >= 0.5f) RunsTheme.colors.success else MaterialTheme.colorScheme.primary,
                 contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
@@ -117,9 +120,9 @@ fun HabitsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Progresso de metas", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text("Progresso de hoje", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text(
-                            text = "$completedGoalsCount de ${state.goals.size} concluídas",
+                            text = "$completedGoalsCount de ${state.goals.size} metas concluídas",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontFeatureSettings = "tnum"
@@ -129,15 +132,11 @@ fun HabitsScreen(
                     }
                     StatusPill(label = "Recorde · ${bestStreak}d", dotColor = RunsTheme.colors.warning)
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                LinearProgressIndicator(
-                    progress = { progressRatio },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = RunsTheme.colors.success,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                Spacer(modifier = Modifier.height(14.dp))
+                Ios27IridescentProgressBar(
+                    progress = progressRatio,
+                    startLabel = "0",
+                    endLabel = "${state.goals.size}"
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
@@ -336,6 +335,7 @@ fun HabitsScreen(
                     }
                 }
             }
+        }
         }
     }
 

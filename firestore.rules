@@ -34,11 +34,19 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasOnly([
-        'userId', 'displayName', 'mascotName', 'dailyFocusGoalMinutes',
+        'userId', 'accountEmail', 'displayName', 'mascotName', 'dailyFocusGoalMinutes',
         'mcpBridgeId', 'mcpAgentLink', 'sleepStartHour', 'sleepEndHour',
-        'sleepModeEnabled', 'strictProtectionLocked', 'createdAt', 'updatedAt'
+        'sleepModeEnabled', 'strictProtectionLocked',
+        'themeMode', 'protectionPreset', 'mascotEmotion', 'mascotVisualStyle',
+        'showArmsAndLegs', 'selectedFocusTags', 'visualScanIntervalSeconds',
+        'pinterestLinkBlockEnabled', 'settingsSelfProtectEnabled',
+        'proactiveMascotEnabled', 'overlayAutoHideEnabled', 'overlayAutoHideSeconds',
+        'notificationsEnabled', 'autoStartOnBoot', 'restoreOverlayOnBoot',
+        'bootNotifyEnabled', 'termsAcceptedVersion', 'termsAcceptedAt',
+        'createdAt', 'updatedAt'
       ]) &&
       data.userId == userId &&
+      (!('accountEmail' in data) || validStr(data.accountEmail, 0, 160)) &&
       validStr(data.displayName, 0, 80) &&
       validStr(data.mascotName, 1, 40) &&
       data.dailyFocusGoalMinutes is int &&
@@ -48,7 +56,25 @@ service cloud.firestore {
       data.sleepStartHour is int && data.sleepStartHour >= 0 && data.sleepStartHour <= 23 &&
       data.sleepEndHour is int && data.sleepEndHour >= 0 && data.sleepEndHour <= 23 &&
       data.sleepModeEnabled is bool &&
-      data.strictProtectionLocked is bool;
+      data.strictProtectionLocked is bool &&
+      (!('themeMode' in data) || data.themeMode == 'SYSTEM' || data.themeMode == 'LIGHT' || data.themeMode == 'DARK') &&
+      (!('protectionPreset' in data) || data.protectionPreset == 'LEVE' || data.protectionPreset == 'EQUILIBRADO' || data.protectionPreset == 'BLINDADO') &&
+      (!('mascotEmotion' in data) || validStr(data.mascotEmotion, 1, 40)) &&
+      (!('mascotVisualStyle' in data) || validStr(data.mascotVisualStyle, 1, 40)) &&
+      (!('showArmsAndLegs' in data) || data.showArmsAndLegs is bool) &&
+      (!('selectedFocusTags' in data) || (data.selectedFocusTags is list && data.selectedFocusTags.size() <= 12)) &&
+      (!('visualScanIntervalSeconds' in data) || (data.visualScanIntervalSeconds is int && data.visualScanIntervalSeconds >= 5 && data.visualScanIntervalSeconds <= 20)) &&
+      (!('pinterestLinkBlockEnabled' in data) || data.pinterestLinkBlockEnabled is bool) &&
+      (!('settingsSelfProtectEnabled' in data) || data.settingsSelfProtectEnabled is bool) &&
+      (!('proactiveMascotEnabled' in data) || data.proactiveMascotEnabled is bool) &&
+      (!('overlayAutoHideEnabled' in data) || data.overlayAutoHideEnabled is bool) &&
+      (!('overlayAutoHideSeconds' in data) || (data.overlayAutoHideSeconds is int && data.overlayAutoHideSeconds >= 4 && data.overlayAutoHideSeconds <= 30)) &&
+      (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+      (!('autoStartOnBoot' in data) || data.autoStartOnBoot is bool) &&
+      (!('restoreOverlayOnBoot' in data) || data.restoreOverlayOnBoot is bool) &&
+      (!('bootNotifyEnabled' in data) || data.bootNotifyEnabled is bool) &&
+      (!('termsAcceptedVersion' in data) || validStr(data.termsAcceptedVersion, 0, 24)) &&
+      (!('termsAcceptedAt' in data) || (data.termsAcceptedAt is timestamp && data.termsAcceptedAt <= request.time));
     }
 
     function isValidGoal(data, userId) {

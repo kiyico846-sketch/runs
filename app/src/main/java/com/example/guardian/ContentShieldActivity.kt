@@ -148,7 +148,7 @@ private fun ContentShieldScreen(
             RunsMascot(
                 emotion = MascotEmotion.ALERTA,
                 size = 152.dp,
-                showArmsAndLegs = true
+                showArmsAndLegs = false
             )
 
             Text(

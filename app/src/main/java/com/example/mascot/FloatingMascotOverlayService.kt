@@ -56,11 +56,11 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Serviço de avatar flutuante animado do Runs sobre outros aplicativos (SYSTEM_ALERT_WINDOW).
- * - Renderiza os estilos AIMO Pro (Aura Vítreo) e AIMO Flat com piscar natural, sorrir, piscadela e alerta;
+ * Serviço de mascote flutuante animado do Winners sobre outros aplicativos (SYSTEM_ALERT_WINDOW).
+ * - Renderiza o mascote único plano da logo da Winners (squircle azul com olhos brancos inclinados);
  * - Exibe balões curtos contextuais que invertem automaticamente de lado conforme a borda do ecrã;
  * - Desaparece suavemente após inatividade (pausando a animação e libertando toques) e
- *   reaparece de imediato em infrações, bloqueios, Modo Sono ou comandos da API externa.
+ *   reaparece de imediato em infrações, bloqueios, Modo Sono ou comandos locais.
  */
 class FloatingMascotOverlayService : Service() {
 
@@ -79,7 +79,7 @@ class FloatingMascotOverlayService : Service() {
 
     private var currentSizeDp: Int = 68
     private var currentEmotionKey: String = "FELIZ"
-    private var currentStyleKey: String = MascotVisualStyle.AURA_GLASS.key
+    private var currentStyleKey: String = MascotVisualStyle.AIMO_FLAT.key
     private var autoHideEnabled: Boolean = true
     private var autoHideSeconds: Int = 8
     private var isHidden: Boolean = false
@@ -704,9 +704,9 @@ class FloatingMascotOverlayService : Service() {
     }
 
     /**
-     * Renderização 2D animada acelerada por hardware para o mascote Runs flutuante.
-     * Suporta AIMO Pro (Aura Vítreo) e AIMO Flat, 7 formas geométricas, piscar natural,
-     * olhos inclinados (~13°), sorrir (^ ^), piscadela, aceno e pulso de alerta.
+     * Renderização 2D animada a 60fps para o mascote único flutuante do Winners:
+     * corpo squircle azul fixo com olhos brancos inclinados, piscar natural,
+     * squash-and-stretch, pontos de celebração, "z" de sono e pulso de alerta.
      */
     private class FloatingRunsView(
         context: Context,
@@ -788,6 +788,8 @@ class FloatingMascotOverlayService : Service() {
                 MascotExpression.WINK -> 1400L
                 MascotExpression.WAVE -> 1600L
                 MascotExpression.ALERT_PULSE -> 2600L
+                MascotExpression.SUSPICIOUS_SQUINT -> 2800L
+                MascotExpression.SLEEP_DRIFT -> 3000L
                 MascotExpression.NONE -> 0L
             }
             if (expr == MascotExpression.BLINK) {
@@ -820,45 +822,16 @@ class FloatingMascotOverlayService : Service() {
         }
 
         private fun applyPalette() {
-            val bodyColor = bodyColorFor(emotionKey)
-            val ringColor = ringColorFor(emotionKey)
-            val isAura = styleKey.equals(MascotVisualStyle.AURA_GLASS.key, ignoreCase = true)
-            bodyPaint.color = bodyColor
-            eyeStrokePaint.color = if (isAura) eyeColorFor(emotionKey) else contrastEyeColorFor(bodyColor)
-            eyeFillPaint.color = eyeStrokePaint.color
-            rimPaint.color = if (isAura) {
-                if (isDarkBody(emotionKey)) withAlpha(ringColor, 225) else withAlpha(Color.WHITE, 118)
-            } else {
-                Color.TRANSPARENT
-            }
+            bodyPaint.color = bodyColorFor(emotionKey)
+            eyeStrokePaint.color = Color.WHITE
+            eyeFillPaint.color = Color.WHITE
+            rimPaint.color = Color.TRANSPARENT
         }
 
         private fun rebuildShadersIfNeeded(cx: Float, cy: Float, r: Float) {
-            if (cachedW == width && cachedH == height && cachedEmotionKey == emotionKey) return
             cachedW = width
             cachedH = height
             cachedEmotionKey = emotionKey
-
-            val ring = ringColorFor(emotionKey)
-            val dark = isDarkBody(emotionKey)
-            haloPaint.shader = RadialGradient(
-                cx, cy, r * 1.38f,
-                intArrayOf(withAlpha(ring, if (dark) 120 else 96), Color.TRANSPARENT),
-                floatArrayOf(0.45f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            gradientPaint.shader = LinearGradient(
-                cx, cy - r * 1.15f, cx, cy + r * 1.15f,
-                intArrayOf(withAlpha(Color.BLACK, if (dark) 56 else 44), Color.TRANSPARENT, withAlpha(ring, if (dark) 115 else 88)),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            specularPaint.shader = LinearGradient(
-                cx, cy - r * 0.96f, cx, cy - r * 0.22f,
-                intArrayOf(withAlpha(Color.WHITE, if (dark) 78 else 94), Color.TRANSPARENT),
-                null,
-                Shader.TileMode.CLAMP
-            )
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -866,98 +839,108 @@ class FloatingMascotOverlayService : Service() {
             if (width <= 0 || height <= 0) return
 
             val now = SystemClock.uptimeMillis()
-            val isAura = styleKey.equals(MascotVisualStyle.AURA_GLASS.key, ignoreCase = true)
             val minDim = min(width, height).toFloat()
-            val breathWave = sin(clockSeconds * 2.1f)
-            val breathScale = 1f + 0.022f * breathWave
-            val bobY = -minDim * 0.022f * breathWave
+            val em = emotionKey.uppercase()
 
             val cx = width / 2f
-            val cy = height / 2f + bobY
-            val baseR = minDim * 0.36f
-            val r = baseR * breathScale
-            rebuildShadersIfNeeded(cx, cy, baseR)
-
-            // Smooth cosine blink (natural AIMO rhythm every ~3.4s)
+            val cy = height / 2f
+            val bodySize = minDim * 0.74f
+            val corner = bodySize * 0.27f
             val blinkScale = computeBlinkScale(now)
             val ringColor = ringColorFor(emotionKey)
 
-            // Expanding alert pulse ring when triggered by infraction/API
-            if (activeExpression == MascotExpression.ALERT_PULSE) {
-                val p = ((now - expressionStartMs) % 720L) / 720f
-                rimPaint.color = withAlpha(ringColor, ((1f - p) * 210f).toInt())
-                rimPaint.strokeWidth = minDim * 0.045f * (1f - p * 0.5f)
-                canvas.drawCircle(cx, cy, r * (1.06f + p * 0.28f), rimPaint)
+            var scaleX = 1f
+            var scaleY = 1f
+            var offsetX = 0f
+            var offsetY = 0f
+            var tiltDeg = 0f
+
+            when {
+                em == "CELEBRANDO" || em == "EMPOLGADO" -> {
+                    val hop = abs(sin(clockSeconds * 3.1f))
+                    val squash = cos(clockSeconds * 6.2f)
+                    offsetY -= minDim * 0.068f * hop
+                    scaleX = 1f - 0.07f * hop + 0.05f * squash
+                    scaleY = 1f + 0.09f * hop - 0.05f * squash
+                    tiltDeg = sin(clockSeconds * 6.2f) * 7.5f
+                }
+                em == "ALERTA" || activeExpression == MascotExpression.ALERT_PULSE -> {
+                    val shake = sin((now - expressionStartMs) / 42f)
+                    offsetX += minDim * 0.028f * shake
+                    tiltDeg = shake * 5.2f
+                    val p = ((now - expressionStartMs) % 760L) / 760f
+                    rimPaint.color = withAlpha(ringColor, ((1f - p) * 190f).toInt())
+                    rimPaint.strokeWidth = minDim * 0.036f * (1f - p * 0.45f)
+                    val rr = minDim * (0.41f + p * 0.08f)
+                    tempRect.set(cx - rr, cy - rr, cx + rr, cy + rr)
+                    canvas.drawRoundRect(tempRect, rr * 0.52f, rr * 0.52f, rimPaint)
+                }
+                em == "SUSPEITO" || activeExpression == MascotExpression.SUSPICIOUS_SQUINT -> {
+                    val sway = sin(clockSeconds * 1.9f)
+                    offsetX += minDim * 0.012f * sway
+                    tiltDeg = -7f + sway * 2.5f
+                }
+                em == "DORMINDO" || activeExpression == MascotExpression.SLEEP_DRIFT -> {
+                    val slow = sin(clockSeconds * 1.0f)
+                    offsetY += minDim * (0.04f + 0.014f * slow)
+                    scaleX = 1f + 0.022f * slow
+                    scaleY = 1f - 0.020f * slow
+                    tiltDeg = 4f
+                }
+                em == "FALANDO" || activeExpression == MascotExpression.WAVE -> {
+                    val talk = sin(clockSeconds * 7.5f)
+                    scaleX = 1f - 0.028f * talk
+                    scaleY = 1f + 0.032f * talk
+                    tiltDeg = sin(clockSeconds * 3.8f) * 5.5f
+                }
+                em == "CURIOSO" -> {
+                    tiltDeg = 10f
+                    offsetY -= minDim * 0.018f * abs(sin(clockSeconds * 2.0f))
+                }
+                em == "TRISTE" -> {
+                    offsetY += minDim * 0.04f
+                    scaleY = 0.96f
+                    scaleX = 1.03f
+                    tiltDeg = -5f
+                }
+                else -> {
+                    val breath = sin(clockSeconds * 2.0f)
+                    offsetY -= minDim * 0.022f * breath
+                    scaleX = 1f - 0.016f * breath
+                    scaleY = 1f + 0.022f * breath
+                    tiltDeg = sin(clockSeconds * 1.0f) * 2.2f
+                }
             }
 
-            // Soft outer aura halo in AIMO Pro mode
-            if (isAura) {
-                canvas.drawCircle(cx, cy, r * 1.32f, haloPaint)
-            }
-
-            // Gentle tilt wiggle for WAVE or subtle shake for ALERT_PULSE
-            val tiltDeg = when (activeExpression) {
-                MascotExpression.WAVE -> sin((now - expressionStartMs) / 90f) * 11f
-                MascotExpression.ALERT_PULSE -> sin((now - expressionStartMs) / 48f) * 5.5f
-                else -> sin(clockSeconds * 1.15f) * 2.5f
+            // Confetes planos minimalistas em Celebrating / Excited
+            if (em == "CELEBRANDO" || em == "EMPOLGADO") {
+                drawFlatCelebrationDots(canvas, cx, cy + offsetY, minDim, ringColor)
             }
 
             canvas.save()
+            canvas.translate(offsetX, offsetY)
             canvas.rotate(tiltDeg, cx, cy)
+            canvas.scale(scaleX, scaleY, cx, cy)
 
-            buildShapePath(shapePath, emotionKey, cx, cy, r)
-            canvas.drawPath(shapePath, bodyPaint)
+            // Base estrutural sutil inferior + squircle azul plano da logo Winners
+            val left = cx - bodySize / 2f
+            val top = cy - bodySize / 2f
+            bodyPaint.color = Color.parseColor("#0656C4")
+            tempRect.set(left, top + bodySize * 0.035f, left + bodySize, top + bodySize + bodySize * 0.035f)
+            canvas.drawRoundRect(tempRect, corner, corner, bodyPaint)
 
-            if (isAura) {
-                canvas.save()
-                canvas.clipPath(shapePath)
+            bodyPaint.color = bodyColorFor(emotionKey)
+            tempRect.set(left, top, left + bodySize, top + bodySize)
+            canvas.drawRoundRect(tempRect, corner, corner, bodyPaint)
 
-                // Deep vertical gradient ramp
-                canvas.drawRect(cx - r * 1.3f, cy - r * 1.3f, cx + r * 1.3f, cy + r * 1.3f, gradientPaint)
-
-                // Drifting nebula radial glow
-                val nx = cx + cos(clockSeconds * 0.9f) * r * 0.14f
-                val ny = cy + r * 0.34f + sin(clockSeconds * 0.9f) * r * 0.08f
-                nebulaPaint.shader = RadialGradient(
-                    nx, ny, r * 0.96f,
-                    intArrayOf(withAlpha(ringColor, 145), Color.TRANSPARENT),
-                    null,
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(nx, ny, r * 0.96f, nebulaPaint)
-
-                // Rotating subtle inner starlight
-                val spinAngle = (clockSeconds * 28f) % 360f
-                canvas.save()
-                canvas.rotate(spinAngle, cx, cy)
-                val sx = cx + r * 0.22f
-                val sy = cy - r * 0.18f
-                nebulaPaint.shader = RadialGradient(
-                    sx, sy, r * 0.64f,
-                    intArrayOf(withAlpha(Color.parseColor("#A8F0FF"), 82), Color.TRANSPARENT),
-                    null,
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(sx, sy, r * 0.64f, nebulaPaint)
-                canvas.restore()
-
-                // Soft inner rim highlight + top glass caustic dome
-                rimPaint.color = withAlpha(ringColor, 125)
-                rimPaint.strokeWidth = minDim * 0.075f
-                canvas.drawPath(shapePath, rimPaint)
-                tempRect.set(cx - r * 0.62f, cy - r * 0.94f, cx + r * 0.62f, cy - r * 0.36f)
-                canvas.drawOval(tempRect, specularPaint)
-                canvas.restore()
-
-                // Crisp outer specular rim
-                rimPaint.color = if (isDarkBody(emotionKey)) withAlpha(ringColor, 230) else withAlpha(Color.WHITE, 120)
-                rimPaint.strokeWidth = minDim * 0.022f
-                canvas.drawPath(shapePath, rimPaint)
-            }
-
-            // Expressive AIMO eyes
-            drawAimoEyes(canvas, cx, cy, r, blinkScale)
+            // Olhos em cápsula brancos inclinados (fidelidade direta à logo)
+            drawLogoMascotEyes(canvas, cx, cy, bodySize, blinkScale)
             canvas.restore()
+
+            // Pequenos "z" planos no modo sono
+            if (em == "DORMINDO" || activeExpression == MascotExpression.SLEEP_DRIFT) {
+                drawSleepZzz(canvas, cx, cy + offsetY, minDim, ringColor)
+            }
         }
 
         private fun computeBlinkScale(nowMs: Long): Float {
@@ -967,10 +950,9 @@ class FloatingMascotOverlayService : Service() {
             return when {
                 elapsed in 0..blinkDur -> {
                     val t = elapsed.toFloat() / blinkDur.toFloat()
-                    abs(cos(t * PI)).toFloat().coerceIn(0.06f, 1f)
+                    abs(cos(t * PI)).toFloat().coerceIn(0.08f, 1f)
                 }
                 elapsed > blinkDur -> {
-                    // Schedule next natural blink every 3.0–4.4s
                     blinkCycleStartMs = nowMs + 3000L + ((nowMs * 17L) % 1400L)
                     1f
                 }
@@ -978,201 +960,144 @@ class FloatingMascotOverlayService : Service() {
             }
         }
 
-        private fun drawAimoEyes(
+        private fun drawLogoMascotEyes(
             canvas: Canvas,
             cx: Float,
             cy: Float,
-            r: Float,
+            bodySize: Float,
             blinkScale: Float
         ) {
-            val gazeX = sin(clockSeconds * 0.72f) * r * 0.065f
-            val gazeY = cos(clockSeconds * 0.56f) * r * 0.032f
-            val spacing = r * 0.30f
-            val eyeY = cy - r * 0.02f + gazeY
+            val em = emotionKey.uppercase()
+            val gazeX = when {
+                em == "SUSPEITO" || activeExpression == MascotExpression.SUSPICIOUS_SQUINT ->
+                    sin(clockSeconds * 2.4f) * bodySize * 0.068f
+                em == "PENSANDO" -> sin(clockSeconds * 1.4f) * bodySize * 0.032f
+                em == "DORMINDO" -> 0f
+                else -> sin(clockSeconds * 0.85f) * bodySize * 0.026f
+            }
+            val gazeY = when (em) {
+                "PENSANDO" -> -bodySize * 0.042f
+                "DORMINDO" -> bodySize * 0.036f
+                "TRISTE" -> bodySize * 0.032f
+                else -> cos(clockSeconds * 0.7f) * bodySize * 0.014f
+            }
+
+            val spacing = bodySize * 0.205f
             val leftX = cx - spacing + gazeX
             val rightX = cx + spacing + gazeX
+            val eyeY = cy + gazeY
+            val pillW = bodySize * 0.175f
+            val pillH = bodySize * 0.365f
+            eyeStrokePaint.strokeWidth = bodySize * 0.095f
 
-            val strokeW = r * 0.185f
-            eyeStrokePaint.strokeWidth = strokeW
-
-            when (activeExpression) {
-                MascotExpression.SMILE -> {
-                    drawHappyArcEye(canvas, leftX, eyeY, r * 0.18f)
-                    drawHappyArcEye(canvas, rightX, eyeY, r * 0.18f)
-                    // Small cheerful smile mouth
-                    eyeStrokePaint.strokeWidth = r * 0.085f
-                    eyePath.reset()
-                    val mw = r * 0.22f
-                    val my = cy + r * 0.26f
-                    eyePath.moveTo(cx - mw + gazeX * 0.5f, my)
-                    eyePath.quadTo(cx + gazeX * 0.5f, my + r * 0.16f, cx + mw + gazeX * 0.5f, my)
-                    canvas.drawPath(eyePath, eyeStrokePaint)
+            when {
+                activeExpression == MascotExpression.SMILE || em == "CELEBRANDO" || em == "EMPOLGADO" -> {
+                    drawHappyArcEye(canvas, leftX, eyeY + bodySize * 0.02f, pillW * 0.90f)
+                    drawHappyArcEye(canvas, rightX, eyeY - bodySize * 0.015f, pillW * 0.90f)
                 }
-                MascotExpression.WINK -> {
-                    drawHappyArcEye(canvas, leftX, eyeY, r * 0.17f)
-                    drawCurvedTiltedEye(canvas, rightX, eyeY, r, 1f, tiltDeg = 13f)
+                em == "DORMINDO" || activeExpression == MascotExpression.SLEEP_DRIFT -> {
+                    drawClosedSmileEye(canvas, leftX, eyeY + bodySize * 0.02f, pillW * 0.85f)
+                    drawClosedSmileEye(canvas, rightX, eyeY - bodySize * 0.01f, pillW * 0.85f)
                 }
-                else -> when (emotionKey.uppercase()) {
-                    "DORMINDO" -> {
-                        drawClosedSmileEye(canvas, leftX, eyeY + r * 0.06f, r * 0.16f)
-                        drawClosedSmileEye(canvas, rightX, eyeY + r * 0.06f, r * 0.16f)
-                    }
-                    "CELEBRANDO", "EMPOLGADO" -> {
-                        drawHappyArcEye(canvas, leftX, eyeY, r * 0.18f)
-                        drawHappyArcEye(canvas, rightX, eyeY, r * 0.18f)
-                    }
-                    "SUSPEITO" -> {
-                        drawCurvedTiltedEye(canvas, leftX, eyeY, r, 0.34f * blinkScale, tiltDeg = 18f)
-                        drawCurvedTiltedEye(canvas, rightX, eyeY, r, 0.62f * blinkScale, tiltDeg = -10f)
-                    }
-                    "ALERTA" -> {
-                        drawCurvedTiltedEye(canvas, leftX, eyeY, r, 0.92f * blinkScale, tiltDeg = 20f)
-                        drawCurvedTiltedEye(canvas, rightX, eyeY, r, 0.92f * blinkScale, tiltDeg = -20f)
-                    }
-                    "TRISTE" -> {
-                        drawCurvedTiltedEye(canvas, leftX, eyeY + r * 0.04f, r, 0.72f * blinkScale, tiltDeg = -14f)
-                        drawCurvedTiltedEye(canvas, rightX, eyeY + r * 0.04f, r, 0.72f * blinkScale, tiltDeg = 14f)
-                    }
-                    else -> {
-                        drawCurvedTiltedEye(canvas, leftX, eyeY, r, blinkScale, tiltDeg = 13f)
-                        drawCurvedTiltedEye(canvas, rightX, eyeY, r, blinkScale, tiltDeg = 13f)
-                    }
+                activeExpression == MascotExpression.WINK -> {
+                    drawHappyArcEye(canvas, leftX, eyeY + bodySize * 0.02f, pillW * 0.88f)
+                    drawLogoPillEye(canvas, rightX, eyeY - bodySize * 0.028f, pillW, pillH * blinkScale, 22f)
+                }
+                em == "SUSPEITO" || activeExpression == MascotExpression.SUSPICIOUS_SQUINT -> {
+                    drawLogoPillEye(canvas, leftX, eyeY + bodySize * 0.02f, pillW, (pillH * 0.38f * blinkScale).coerceAtLeast(pillW * 0.34f), 12f)
+                    drawLogoPillEye(canvas, rightX, eyeY - bodySize * 0.02f, pillW, (pillH * 0.48f * blinkScale).coerceAtLeast(pillW * 0.34f), -12f)
+                }
+                em == "ALERTA" -> {
+                    drawLogoPillEye(canvas, leftX, eyeY + bodySize * 0.024f, pillW, pillH * 1.12f * blinkScale, 26f)
+                    drawLogoPillEye(canvas, rightX, eyeY - bodySize * 0.024f, pillW, pillH * 1.12f * blinkScale, 26f)
+                }
+                em == "TRISTE" -> {
+                    drawLogoPillEye(canvas, leftX, eyeY + bodySize * 0.02f, pillW, pillH * 0.68f * blinkScale, -14f)
+                    drawLogoPillEye(canvas, rightX, eyeY - bodySize * 0.02f, pillW, pillH * 0.68f * blinkScale, -14f)
+                }
+                else -> {
+                    drawLogoPillEye(canvas, leftX, eyeY + bodySize * 0.028f, pillW, (pillH * blinkScale).coerceAtLeast(pillW * 0.34f), 22f)
+                    drawLogoPillEye(canvas, rightX, eyeY - bodySize * 0.028f, pillW, (pillH * blinkScale).coerceAtLeast(pillW * 0.34f), 22f)
                 }
             }
         }
 
-        private fun drawCurvedTiltedEye(
+        private fun drawLogoPillEye(
             canvas: Canvas,
             x: Float,
             y: Float,
-            r: Float,
-            openScale: Float,
-            tiltDeg: Float
+            w: Float,
+            h: Float,
+            angleDeg: Float
         ) {
-            val halfLen = (r * 0.25f * openScale).coerceAtLeast(r * 0.025f)
-            val curve = -r * 0.085f * openScale
+            val radius = (minOf(w, h) / 2f).coerceAtLeast(1f)
             canvas.save()
             canvas.translate(x, y)
-            canvas.rotate(tiltDeg)
-            eyePath.reset()
-            eyePath.moveTo(0f, -halfLen)
-            eyePath.quadTo(curve, 0f, 0f, halfLen)
-            canvas.drawPath(eyePath, eyeStrokePaint)
+            canvas.rotate(angleDeg)
+            tempRect.set(-w / 2f, -h / 2f, w / 2f, h / 2f)
+            canvas.drawRoundRect(tempRect, radius, radius, eyeFillPaint)
             canvas.restore()
         }
 
         private fun drawHappyArcEye(canvas: Canvas, x: Float, y: Float, halfW: Float) {
             eyePath.reset()
-            eyePath.moveTo(x - halfW, y + halfW * 0.26f)
-            eyePath.quadTo(x, y - halfW * 0.95f, x + halfW, y + halfW * 0.26f)
+            eyePath.moveTo(x - halfW, y + halfW * 0.32f)
+            eyePath.quadTo(x, y - halfW * 0.85f, x + halfW, y + halfW * 0.32f)
             canvas.drawPath(eyePath, eyeStrokePaint)
         }
 
         private fun drawClosedSmileEye(canvas: Canvas, x: Float, y: Float, halfW: Float) {
             eyePath.reset()
-            eyePath.moveTo(x - halfW, y - halfW * 0.1f)
-            eyePath.quadTo(x, y + halfW * 0.55f, x + halfW, y - halfW * 0.1f)
+            eyePath.moveTo(x - halfW, y - halfW * 0.14f)
+            eyePath.quadTo(x, y + halfW * 0.56f, x + halfW, y - halfW * 0.14f)
             canvas.drawPath(eyePath, eyeStrokePaint)
         }
 
-        private fun buildShapePath(path: Path, key: String, cx: Float, cy: Float, r: Float) {
-            path.reset()
-            when (MascotEmotion.fromKey(key).shape) {
-                MascotShape.CIRCLE -> path.addCircle(cx, cy, r, Path.Direction.CW)
-                MascotShape.SQUIRCLE -> {
-                    val corner = r * 0.62f
-                    tempRect.set(cx - r * 0.96f, cy - r * 0.94f, cx + r * 0.96f, cy + r * 0.94f)
-                    path.addRoundRect(tempRect, corner, corner, Path.Direction.CW)
-                }
-                MascotShape.CLOUD -> {
-                    val lobes = 8
-                    val steps = 80
-                    for (i in 0..steps) {
-                        val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-                        val mod = r * (0.92f + 0.13f * cos(lobes * theta).toFloat())
-                        val px = cx + mod * cos(theta).toFloat()
-                        val py = cy + mod * sin(theta).toFloat()
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                    }
-                    path.close()
-                }
-                MascotShape.HEXAGON -> buildRoundedPolygon(path, cx, cy, r * 1.03f, 6, -90f)
-                MascotShape.TRIANGLE -> buildRoundedPolygon(path, cx, cy + r * 0.08f, r * 1.12f, 3, -90f)
-                MascotShape.BURST -> {
-                    val lobes = 10
-                    val steps = 96
-                    for (i in 0..steps) {
-                        val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-                        val mod = r * (0.90f + 0.16f * sin(lobes * theta).toFloat())
-                        val px = cx + mod * cos(theta).toFloat()
-                        val py = cy + mod * sin(theta).toFloat()
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                    }
-                    path.close()
-                }
-                MascotShape.DROPLET -> {
-                    val steps = 72
-                    for (i in 0..steps) {
-                        val t = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-                        val px = cx + (r * 0.92 * sin(t) * (0.82 - 0.18 * cos(t))).toFloat()
-                        val py = cy + (-r * 1.04 * cos(t)).toFloat()
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                    }
-                    path.close()
-                }
+        private fun drawFlatCelebrationDots(canvas: Canvas, cx: Float, cy: Float, minDim: Float, accent: Int) {
+            val palette = intArrayOf(accent, Color.parseColor("#FFD60A"), Color.parseColor("#38BDF8"), Color.parseColor("#4ADE80"))
+            val angles = floatArrayOf(-140f, -45f, 150f, 35f)
+            val baseP = (clockSeconds * 0.85f) % 1f
+            for (i in angles.indices) {
+                val rad = angles[i] * (PI / 180.0)
+                val p = (baseP + i * 0.18f) % 1f
+                val dist = minDim * (0.37f + p * 0.13f)
+                val dotR = minDim * (0.032f * (1f - p * 0.55f))
+                val oldColor = eyeFillPaint.color
+                eyeFillPaint.color = withAlpha(palette[i], ((1f - p) * 235f).toInt())
+                canvas.drawCircle(
+                    cx + (cos(rad) * dist).toFloat(),
+                    cy + (sin(rad) * dist).toFloat(),
+                    dotR,
+                    eyeFillPaint
+                )
+                eyeFillPaint.color = oldColor
             }
         }
 
-        private fun buildRoundedPolygon(path: Path, cx: Float, cy: Float, radius: Float, sides: Int, startDeg: Float) {
-            val pts = Array(sides) { i ->
-                val ang = Math.toRadians((startDeg + i * (360f / sides)).toDouble())
-                cx + (radius * cos(ang)).toFloat() to cy + (radius * sin(ang)).toFloat()
+        private fun drawSleepZzz(canvas: Canvas, cx: Float, cy: Float, minDim: Float, color: Int) {
+            val baseP = (clockSeconds * 0.45f) % 1f
+            val oldW = eyeStrokePaint.strokeWidth
+            val oldC = eyeStrokePaint.color
+            eyeStrokePaint.strokeWidth = minDim * 0.025f
+            for (i in 0..1) {
+                val p = (baseP + i * 0.5f) % 1f
+                val s = minDim * (0.055f + p * 0.04f)
+                val zx = cx + minDim * (0.26f + p * 0.12f)
+                val zy = cy - minDim * (0.24f + p * 0.18f)
+                eyeStrokePaint.color = withAlpha(color, (sin(p * PI) * 225f).toInt())
+                eyePath.reset()
+                eyePath.moveTo(zx - s / 2f, zy - s / 2f)
+                eyePath.lineTo(zx + s / 2f, zy - s / 2f)
+                eyePath.lineTo(zx - s / 2f, zy + s / 2f)
+                eyePath.lineTo(zx + s / 2f, zy + s / 2f)
+                canvas.drawPath(eyePath, eyeStrokePaint)
             }
-            val smooth = 0.24f
-            for (i in 0 until sides) {
-                val prev = pts[(i - 1 + sides) % sides]
-                val curr = pts[i]
-                val next = pts[(i + 1) % sides]
-                val sx = curr.first + (prev.first - curr.first) * smooth
-                val sy = curr.second + (prev.second - curr.second) * smooth
-                val ex = curr.first + (next.first - curr.first) * smooth
-                val ey = curr.second + (next.second - curr.second) * smooth
-                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
-                path.quadTo(curr.first, curr.second, ex, ey)
-            }
-            path.close()
+            eyeStrokePaint.strokeWidth = oldW
+            eyeStrokePaint.color = oldC
         }
 
         companion object {
-            fun bodyColorFor(key: String): Int = when (key.uppercase()) {
-                "CURIOSO" -> Color.parseColor("#0FB5B0")
-                "EMPOLGADO" -> Color.parseColor("#FF9F0A")
-                "CELEBRANDO" -> Color.parseColor("#30D158")
-                "PENSANDO" -> Color.parseColor("#0A84FF")
-                "FALANDO" -> Color.parseColor("#7C7AFF")
-                "SUSPEITO" -> Color.parseColor("#FF4D7D")
-                "ALERTA" -> Color.parseColor("#FF453A")
-                "TRISTE" -> Color.parseColor("#475569")
-                "DORMINDO" -> Color.parseColor("#171A2E")
-                else -> Color.parseColor("#050608")
-            }
-
-            fun eyeColorFor(key: String): Int = when (key.uppercase()) {
-                "EMPOLGADO" -> Color.parseColor("#0B0D12")
-                "OUVINDO" -> Color.parseColor("#5AC8FA")
-                "DORMINDO" -> Color.parseColor("#E0E7FF")
-                else -> Color.parseColor("#FFFFFF")
-            }
-
-            fun contrastEyeColorFor(bodyColor: Int): Int {
-                val r = Color.red(bodyColor) / 255f
-                val g = Color.green(bodyColor) / 255f
-                val b = Color.blue(bodyColor) / 255f
-                val lightness = (maxOf(r, g, b) + minOf(r, g, b)) / 2f
-                return if (lightness > 0.62f) Color.parseColor("#10131A") else Color.parseColor("#F6F7FB")
-            }
-
-            fun isDarkBody(key: String): Boolean = key.uppercase() in setOf("FELIZ", "OUVINDO", "DORMINDO")
+            fun bodyColorFor(@Suppress("UNUSED_PARAMETER") key: String): Int = Color.parseColor("#0B78FF")
 
             fun ringColorFor(key: String): Int = when (key.uppercase()) {
                 "CURIOSO" -> Color.parseColor("#5EEAD4")
@@ -1219,7 +1144,7 @@ class FloatingMascotOverlayService : Service() {
             context: Context,
             sizeDp: Int,
             emotionKey: String,
-            styleKey: String = MascotVisualStyle.AURA_GLASS.key,
+            styleKey: String = MascotVisualStyle.AIMO_FLAT.key,
             autoHideEnabled: Boolean = true,
             autoHideSeconds: Int = 8,
             message: String? = null

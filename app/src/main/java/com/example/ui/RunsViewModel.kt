@@ -26,6 +26,7 @@ import com.example.guardian.RunsDeviceAdminReceiver
 import com.example.guardian.RunsSystemAlerts
 import com.example.guardian.RunsVpnService
 import com.example.guardian.UsageStatsHelper
+import com.example.guardian.VisualShieldMode
 import com.example.guardian.VisualShieldStatus
 import com.example.guardian.WinnersVisualShieldService
 import com.example.mascot.FloatingMascotOverlayService
@@ -129,11 +130,11 @@ data class RunsUiState(
     val overlayAutoHideEnabled: Boolean = true,
     val overlayAutoHideSeconds: Int = 8,
     val mascotEmotion: MascotEmotion = MascotEmotion.FELIZ,
-    val mascotVisualStyle: MascotVisualStyle = MascotVisualStyle.AURA_GLASS,
+    val mascotVisualStyle: MascotVisualStyle = MascotVisualStyle.AIMO_FLAT,
     val mascotExpression: MascotExpression = MascotExpression.NONE,
     val mascotExpressionSeq: Int = 0,
     val mascotBubble: String = "Estou aqui com você. Pronto para proteger seu foco hoje.",
-    val showArmsAndLegs: Boolean = true,
+    val showArmsAndLegs: Boolean = false,
     val domains: List<BlockedDomainEntity> = emptyList(),
     val keywords: List<BlockedKeywordEntity> = emptyList(),
     val appLimits: List<AppLimitEntity> = emptyList(),
@@ -157,6 +158,9 @@ data class RunsUiState(
     val mascotMuteUntilMs: Long = 0L,
     val accountEmail: String = "",
     val isLocalMode: Boolean = false,
+    val termsAcceptedVersion: String = "",
+    val termsAcceptedAtMs: Long = 0L,
+    val hasAcceptedCurrentTerms: Boolean = false,
     val backgroundProtectionEnabled: Boolean = true,
     val backgroundProtectionRunning: Boolean = false,
     val sleepScreenLockEnabled: Boolean = true,
@@ -199,6 +203,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     private var activeDownloadCall: Call? = null
     private var autoUpdateChecked = false
     private var lastSyncedUid: String? = null
+    private var mascotAutoReturnJob: Job? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -355,6 +360,25 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             combine(
+                prefs.accountEmail,
+                prefs.termsAcceptedVersion,
+                prefs.termsAcceptedAtMs
+            ) { email, termsVer, termsAtMs ->
+                Triple(email, termsVer, termsAtMs)
+            }.collect { (email, termsVer, termsAtMs) ->
+                _uiState.update {
+                    it.copy(
+                        accountEmail = if (it.isLocalMode) "" else email.ifBlank { it.accountEmail },
+                        termsAcceptedVersion = termsVer,
+                        termsAcceptedAtMs = termsAtMs,
+                        hasAcceptedCurrentTerms = termsVer == RunsPreferences.CURRENT_TERMS_VERSION
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
                 prefs.restoreOverlayOnBoot,
                 prefs.bootNotifyEnabled,
                 prefs.updateSourceUrl,
@@ -449,12 +473,26 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.mascotProfile.collect { profile ->
                 if (profile != null) {
+                    val emotion = MascotEmotion.fromKey(profile.emotion)
                     _uiState.update {
                         it.copy(
-                            mascotEmotion = MascotEmotion.fromKey(profile.emotion),
+                            mascotEmotion = emotion,
                             mascotBubble = profile.statusBubble,
-                            showArmsAndLegs = profile.showArmsAndLegs
+                            showArmsAndLegs = false
                         )
+                    }
+                    mascotAutoReturnJob?.cancel()
+                    val delayMs = MascotStateMachine.autoReturnAfterMs(emotion)
+                    if (MascotStateMachine.shouldAutoReturnToIdle(emotion) && delayMs != null) {
+                        mascotAutoReturnJob = viewModelScope.launch {
+                            delay(delayMs)
+                            if (_uiState.value.mascotEmotion == emotion) {
+                                repo.setMascotEmotion(
+                                    MascotEmotion.FELIZ.name,
+                                    MascotEmotion.FELIZ.defaultMessage
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -691,9 +729,12 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         _uiState.update { it.copy(accountEmail = email.orEmpty(), isLocalMode = false) }
         viewModelScope.launch(Dispatchers.IO) {
+            if (!email.isNullOrBlank()) {
+                prefs.setAccountEmail(email)
+            }
             if (lastSyncedUid != uid) {
                 lastSyncedUid = uid
-                repo.syncWithCloudOnLogin(uid, displayName)
+                repo.syncWithCloudOnLogin(uid, displayName, email)
                 repo.startRealtimeCloudSync(viewModelScope)
             }
             if (prefs.isMcpServer24hEnabledSnapshot()) {
@@ -708,6 +749,32 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             if (prefs.isMcpServer24hEnabledSnapshot()) {
                 RunsCoachBackgroundService.start(context.applicationContext)
             }
+        }
+    }
+
+    private suspend fun syncCurrentProfileToCloud(markTermsAcceptedNow: Boolean = false) {
+        val st = _uiState.value
+        repo.syncProfileToCloud(
+            displayName = st.userName,
+            mascotName = st.mascotName,
+            dailyFocusGoalMinutes = st.dailyFocusGoalMinutes,
+            markTermsAcceptedNow = markTermsAcceptedNow
+        )
+    }
+
+    fun acceptCurrentTerms() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            prefs.setTermsAccepted(RunsPreferences.CURRENT_TERMS_VERSION, now)
+            _uiState.update {
+                it.copy(
+                    termsAcceptedVersion = RunsPreferences.CURRENT_TERMS_VERSION,
+                    termsAcceptedAtMs = now,
+                    hasAcceptedCurrentTerms = true
+                )
+            }
+            syncCurrentProfileToCloud(markTermsAcceptedNow = true)
+            showToast("Termos e Política de Privacidade aceites (v${RunsPreferences.CURRENT_TERMS_VERSION}).")
         }
     }
 
@@ -757,21 +824,24 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                 emotion = if (preset == ProtectionPreset.BLINDADO) "CELEBRANDO" else "FELIZ",
                 message = "Modo ${preset.labelPt} ativo: ${preset.shortSubtitlePt}."
             )
+            syncCurrentProfileToCloud()
             showToast("Modo ${preset.labelPt} aplicado.")
         }
     }
 
     fun setVisualScanIntervalSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(5, 20)
+        val clamped = seconds.coerceIn(7, 20)
         viewModelScope.launch {
             prefs.setVisualScanIntervalSeconds(clamped)
-            showToast("Intervalo de análise visual ajustado para ${clamped}s.")
+            syncCurrentProfileToCloud()
+            showToast("Intervalo de verificação ajustado para ${clamped}s.")
         }
     }
 
     fun setPinterestLinkBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setPinterestLinkBlockEnabled(enabled)
+            syncCurrentProfileToCloud()
             showToast(
                 if (enabled) "Bloqueio de links externos no Pinterest ativado."
                 else "Bloqueio de links externos no Pinterest desativado."
@@ -782,6 +852,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun setSettingsSelfProtectEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setSettingsSelfProtectEnabled(enabled)
+            syncCurrentProfileToCloud()
             showToast(
                 if (enabled) "Proteção da página do Winners nos Ajustes ativada."
                 else "Proteção da página do Winners nos Ajustes desativada."
@@ -798,13 +869,43 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startAccessibilityVisualShield(context: Context): Boolean {
+        if (!RunsBrowserShieldService.isEnabledInSystem(context)) {
+            showToast("Ative primeiro o serviço de acessibilidade do Winners.")
+            return false
+        }
+        viewModelScope.launch {
+            prefs.setVisualShieldDesired(true)
+            val started = RunsBrowserShieldService.startAccessibilityVisualShield()
+            if (started) {
+                showToast("Escudo Visual pontual ativado (sem gravar ecrã).")
+            } else {
+                showToast("Aguarde o serviço de acessibilidade iniciar e tente novamente.")
+            }
+        }
+        return true
+    }
+
     fun stopVisualShield(context: Context) {
-        WinnersVisualShieldService.stop(context)
-        showToast("Escudo Visual IA desligado.")
+        viewModelScope.launch {
+            prefs.setVisualShieldDesired(false)
+            val mode = _uiState.value.visualShieldStatus.mode
+            if (mode == VisualShieldMode.ACCESSIBILITY_SNAPSHOT) {
+                RunsBrowserShieldService.stopAccessibilityVisualShield()
+            } else {
+                WinnersVisualShieldService.stop(context)
+            }
+            showToast("Escudo Visual IA desligado.")
+        }
     }
 
     fun togglePauseVisualShield(context: Context) {
-        WinnersVisualShieldService.togglePause(context)
+        val mode = _uiState.value.visualShieldStatus.mode
+        if (mode == VisualShieldMode.ACCESSIBILITY_SNAPSHOT) {
+            RunsBrowserShieldService.togglePauseAccessibilityVisualShield()
+        } else {
+            WinnersVisualShieldService.togglePause(context)
+        }
     }
 
     fun setSleepScreenLockEnabled(enabled: Boolean) {
@@ -835,11 +936,17 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Tema, Onboarding & Mascote ----
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefs.setThemeMode(mode) }
+        viewModelScope.launch {
+            prefs.setThemeMode(mode)
+            syncCurrentProfileToCloud()
+        }
     }
 
     fun toggleDarkTheme(enabled: Boolean) {
-        viewModelScope.launch { prefs.setDarkTheme(enabled) }
+        viewModelScope.launch {
+            prefs.setDarkTheme(enabled)
+            syncCurrentProfileToCloud()
+        }
     }
 
     fun updateUserName(name: String) {
@@ -971,6 +1078,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun previewEmotion(emotion: MascotEmotion) {
         viewModelScope.launch {
             repo.setMascotEmotion(emotion.name, emotion.defaultMessage)
+            syncCurrentProfileToCloud()
             if (_uiState.value.overlayEnabled && FloatingMascotOverlayService.isRunning) {
                 FloatingMascotOverlayService.wake(
                     context = app,
@@ -983,19 +1091,12 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setMascotVisualStyle(style: MascotVisualStyle) {
+    fun setMascotVisualStyle(@Suppress("UNUSED_PARAMETER") style: MascotVisualStyle) {
         viewModelScope.launch {
-            prefs.setMascotVisualStyle(style.key)
-            _uiState.update { it.copy(mascotVisualStyle = style) }
-            if (_uiState.value.overlayEnabled && FloatingMascotOverlayService.isRunning) {
-                FloatingMascotOverlayService.wake(
-                    context = app,
-                    emotionKey = _uiState.value.mascotEmotion.name,
-                    message = "Visual ${style.labelPt} ativado!",
-                    expressionKey = MascotExpression.SMILE.key,
-                    styleKey = style.key
-                )
-            }
+            val fixed = MascotVisualStyle.AIMO_FLAT
+            prefs.setMascotVisualStyle(fixed.key)
+            _uiState.update { it.copy(mascotVisualStyle = fixed) }
+            syncCurrentProfileToCloud()
         }
     }
 
@@ -1015,10 +1116,12 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
                     MascotExpression.WINK -> "Piscadinha do ${uiState.value.mascotName}!"
                     MascotExpression.WAVE -> "Oi! Pronto quando precisares."
                     MascotExpression.ALERT_PULSE -> "Atenção! Proteção alerta."
+                    MascotExpression.SUSPICIOUS_SQUINT -> "Hmm... algo suspeito detetado."
+                    MascotExpression.SLEEP_DRIFT -> "Modo descanso ativo."
                     else -> null
                 },
                 expressionKey = expression.key,
-                styleKey = _uiState.value.mascotVisualStyle.key
+                styleKey = MascotVisualStyle.AIMO_FLAT.key
             )
         }
     }
@@ -1026,17 +1129,17 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleArmsAndLegs() {
         viewModelScope.launch {
             val current = _uiState.value
-            val next = !current.showArmsAndLegs
-            _uiState.update { it.copy(showArmsAndLegs = next) }
+            _uiState.update { it.copy(showArmsAndLegs = false) }
             app.database.mascotAndCoachDao().upsertMascotProfile(
                 MascotProfileEntity(
                     id = 1,
                     name = current.mascotName.ifBlank { "Winners" },
                     emotion = current.mascotEmotion.name,
                     statusBubble = current.mascotBubble,
-                    showArmsAndLegs = next
+                    showArmsAndLegs = false
                 )
             )
+            syncCurrentProfileToCloud()
         }
     }
 
@@ -1098,6 +1201,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
             val st = _uiState.value
             val targetSec = (seconds ?: st.overlayAutoHideSeconds).coerceIn(4, 30)
             prefs.setOverlayAutoHide(enabled, targetSec)
+            syncCurrentProfileToCloud()
             if (st.overlayEnabled && FloatingMascotOverlayService.isRunning) {
                 FloatingMascotOverlayService.update(
                     context = context,
@@ -1136,6 +1240,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoStartOnBoot(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setAutoStartOnBoot(enabled)
+            syncCurrentProfileToCloud()
             showToast(if (enabled) "Retomada após reinício ativada." else "Retomada após reinício desativada.")
         }
     }
@@ -1143,6 +1248,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun setRestoreOverlayOnBoot(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setRestoreOverlayOnBoot(enabled)
+            syncCurrentProfileToCloud()
             showToast(if (enabled) "Mascote flutuante será restaurado ao reiniciar." else "Mascote flutuante não será restaurado ao reiniciar.")
         }
     }
@@ -1150,11 +1256,15 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun setBootNotifyEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setBootNotifyEnabled(enabled)
+            syncCurrentProfileToCloud()
         }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefs.setNotificationsEnabled(enabled) }
+        viewModelScope.launch {
+            prefs.setNotificationsEnabled(enabled)
+            syncCurrentProfileToCloud()
+        }
     }
 
     // ---- Atualizações do aplicativo ----
@@ -1884,6 +1994,7 @@ class RunsViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleProactiveMascot(enabled: Boolean) {
         viewModelScope.launch {
             prefs.setProactiveMascotEnabled(enabled)
+            syncCurrentProfileToCloud()
             showToast(if (enabled) "Mascote proativa (modo ativo) ligada." else "Intervenções proativas pausadas.")
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -117,13 +119,19 @@ fun ProtectionScreen(
     val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Ios27AmbientOrbBackdrop(
+            primaryOrb = MaterialTheme.colorScheme.primary,
+            secondaryOrb = RunsTheme.colors.coach,
+            tertiaryOrb = RunsTheme.colors.skyAccent
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp + statusTopInset, bottom = 112.dp + navBottomInset),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // Cabeçalho limpo e direto
         item {
             Row(
@@ -210,7 +218,11 @@ fun ProtectionScreen(
 
         // Card compacto de Sessão de Foco
         item {
-            RunsCard(modifier = Modifier.runsStaggeredEntrance(1)) {
+            Ios27GlassCard(
+                modifier = Modifier.runsStaggeredEntrance(1),
+                cornerRadius = 28.dp,
+                tintAccent = if (state.focusRemainingSeconds > 0L) MaterialTheme.colorScheme.primary else null
+            ) {
                 Text("Sessão de foco", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                 if (state.focusRemainingSeconds > 0L) {
                     FocusArcGauge(
@@ -261,12 +273,12 @@ fun ProtectionScreen(
         // Acordeão único recolhido por defeito: "Personalizar detalhes"
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, RunsTheme.colors.border),
+                border = BorderStroke(0.9.dp, RunsTheme.colors.border),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .clickable {
                         haptics.tick()
                         showDetails = !showDetails
@@ -389,10 +401,13 @@ fun ProtectionScreen(
                                     text = "Escudo visual automático",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                                 )
+                                val isSnapshotMode = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
                                 Text(
                                     text = when {
                                         vs.isRunning && vs.isPaused -> "Pausado"
+                                        vs.isRunning && isSnapshotMode -> "Análise pontual em memória (${state.visualScanIntervalSeconds}s) · sem gravar ecrã"
                                         vs.isRunning -> "A proteger o ecrã (${state.visualScanIntervalSeconds}s)"
+                                        isSnapshotMode -> "Verificação pontual em memória a cada ${state.visualScanIntervalSeconds}s · sem gravar ecrã"
                                         else -> "Analisa conteúdo adulto no ecrã"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -415,7 +430,7 @@ fun ProtectionScreen(
                         if (vs.isRunning) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(5, 7, 10, 15).forEach { sec ->
+                                listOf(7, 10, 15).forEach { sec ->
                                     FilterChip(
                                         selected = state.visualScanIntervalSeconds == sec,
                                         onClick = { onSetVisualScanInterval(sec) },
@@ -718,6 +733,7 @@ fun ProtectionScreen(
                 }
             }
         }
+        }
     }
 
     selectedAppForLimit?.let { app ->
@@ -814,27 +830,38 @@ private fun ProtectionPresetCard(
         label = "preset_bg"
     )
     val borderColor by animateColorAsState(
-        if (selected) accent else RunsTheme.colors.border,
+        if (selected) accent.copy(alpha = 0.65f) else Color.Transparent,
         label = "preset_border"
     )
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = bgColor,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+    Ios27GlassCard(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(26.dp))
             .clickable(onClick = onClick)
-            .testTag("protection_preset_${preset.name.lowercase()}")
+            .testTag("protection_preset_${preset.name.lowercase()}"),
+        containerColor = if (selected) MaterialTheme.colorScheme.surface else bgColor,
+        cornerRadius = 26.dp,
+        tintAccent = if (selected) accent else null,
+        contentPadding = PaddingValues(0.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(if (selected) accent.copy(alpha = 0.06f) else Color.Transparent)
+                .border(
+                    width = if (selected) 1.5.dp else 0.dp,
+                    color = borderColor,
+                    shape = RoundedCornerShape(26.dp)
+                )
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = accent.copy(alpha = 0.16f),
@@ -878,6 +905,7 @@ private fun ProtectionPresetCard(
                 onClick = onClick,
                 colors = RadioButtonDefaults.colors(selectedColor = accent)
             )
+            }
         }
     }
 }

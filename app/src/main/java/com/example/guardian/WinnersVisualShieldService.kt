@@ -48,9 +48,15 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+enum class VisualShieldMode {
+    ACCESSIBILITY_SNAPSHOT,
+    MEDIA_PROJECTION
+}
+
 data class VisualShieldStatus(
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
+    val mode: VisualShieldMode = VisualShieldMode.ACCESSIBILITY_SNAPSHOT,
     val lastCheckedAtMs: Long = 0L,
     val lastVerdict: VisualVerdict = VisualVerdict.SAFE,
     val lastMessage: String = "",
@@ -476,6 +482,10 @@ class WinnersVisualShieldService : Service() {
 
         private val _status = MutableStateFlow(VisualShieldStatus())
         val status: StateFlow<VisualShieldStatus> = _status.asStateFlow()
+
+        fun updateExternalStatus(transform: (VisualShieldStatus) -> VisualShieldStatus) {
+            _status.value = transform(_status.value)
+        }
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, WinnersVisualShieldService::class.java).apply {

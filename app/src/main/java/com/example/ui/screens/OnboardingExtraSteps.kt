@@ -546,7 +546,7 @@ internal fun MascotAndBedtimeStep(
             border = BorderStroke(0.8.dp, stageHalo.copy(alpha = 0.40f))
         ) {
             Text(
-                text = "${previewEmotion.labelPt} · ${previewEmotion.shapeLabelPt}",
+                text = previewEmotion.labelPt,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = stageHalo,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)

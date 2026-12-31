@@ -258,3 +258,71 @@ test("Focus sessions are owner-scoped and immutable while habit check-ins enforc
   );
 });
 
+test("Extended account preferences and terms acceptance succeed while addiction diagnosis fields are rejected", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+  const profileRef = alice.collection("users").doc(ALICE_UID);
+
+  await assertSucceeds(
+    profileRef.set({
+      userId: ALICE_UID,
+      accountEmail: "alice@example.com",
+      displayName: "Alice",
+      mascotName: "Winners",
+      dailyFocusGoalMinutes: 75,
+      mcpBridgeId: "runs-bridge-abcd",
+      mcpAgentLink: "runs://mcp/runs-bridge-abcd",
+      sleepStartHour: 23,
+      sleepEndHour: 7,
+      sleepModeEnabled: true,
+      strictProtectionLocked: true,
+      themeMode: "DARK",
+      protectionPreset: "EQUILIBRADO",
+      mascotEmotion: "FELIZ",
+      mascotVisualStyle: "AURA_GLASS",
+      showArmsAndLegs: true,
+      selectedFocusTags: ["foco", "sono"],
+      visualScanIntervalSeconds: 10,
+      pinterestLinkBlockEnabled: true,
+      settingsSelfProtectEnabled: true,
+      proactiveMascotEnabled: true,
+      overlayAutoHideEnabled: true,
+      overlayAutoHideSeconds: 8,
+      notificationsEnabled: true,
+      autoStartOnBoot: true,
+      restoreOverlayOnBoot: true,
+      bootNotifyEnabled: true,
+      termsAcceptedVersion: "2.0.1",
+      termsAcceptedAt: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Addiction diagnosis fields MUST be rejected from cloud storage
+  await assertFails(
+    profileRef.update({
+      diagnosisScore: 80,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      diagnosisLevel: "ALTO",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Invalid visual scan interval or theme enum rejected
+  await assertFails(
+    profileRef.update({
+      visualScanIntervalSeconds: 2,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    profileRef.update({
+      themeMode: "NEON",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});

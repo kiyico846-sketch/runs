@@ -82,6 +82,9 @@ class RunsPreferences(private val context: Context) {
         val DIAGNOSIS_LEVEL = stringPreferencesKey("diagnosis_level")
         val ESTIMATED_DAILY_HOURS = floatPreferencesKey("estimated_daily_hours")
         val PROTECTION_PRESET = stringPreferencesKey("protection_preset")
+        val ACCOUNT_EMAIL = stringPreferencesKey("account_email")
+        val TERMS_ACCEPTED_VERSION = stringPreferencesKey("terms_accepted_version")
+        val TERMS_ACCEPTED_AT_MS = longPreferencesKey("terms_accepted_at_ms")
     }
 
     val themeMode: Flow<ThemeMode> = context.runsDataStore.data.map { ThemeMode.fromKey(it[Keys.THEME_MODE]) }
@@ -105,7 +108,7 @@ class RunsPreferences(private val context: Context) {
     val overlaySizeDp: Flow<Int> = context.runsDataStore.data.map { it[Keys.OVERLAY_SIZE_DP] ?: 68 }
     val overlayAutoHideEnabled: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.OVERLAY_AUTO_HIDE_ENABLED] ?: true }
     val overlayAutoHideSeconds: Flow<Int> = context.runsDataStore.data.map { (it[Keys.OVERLAY_AUTO_HIDE_SECONDS] ?: 8).coerceIn(4, 30) }
-    val mascotVisualStyle: Flow<String> = context.runsDataStore.data.map { it[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS" }
+    val mascotVisualStyle: Flow<String> = context.runsDataStore.data.map { it[Keys.MASCOT_VISUAL_STYLE] ?: "AIMO_FLAT" }
     val onboardingCompleted: Flow<Boolean> = context.runsDataStore.data.map { it[Keys.ONBOARDING_COMPLETED] ?: false }
     val selectedFocusTags: Flow<Set<String>> = context.runsDataStore.data.map { it[Keys.SELECTED_FOCUS_TAGS] ?: emptySet() }
     val userName: Flow<String> = context.runsDataStore.data.map { it[Keys.USER_NAME] ?: "" }
@@ -130,6 +133,9 @@ class RunsPreferences(private val context: Context) {
     val diagnosisLevel: Flow<String> = context.runsDataStore.data.map { it[Keys.DIAGNOSIS_LEVEL] ?: "" }
     val estimatedDailyHours: Flow<Float> = context.runsDataStore.data.map { it[Keys.ESTIMATED_DAILY_HOURS] ?: 0f }
     val protectionPreset: Flow<String> = context.runsDataStore.data.map { it[Keys.PROTECTION_PRESET] ?: "EQUILIBRADO" }
+    val accountEmail: Flow<String> = context.runsDataStore.data.map { it[Keys.ACCOUNT_EMAIL] ?: "" }
+    val termsAcceptedVersion: Flow<String> = context.runsDataStore.data.map { it[Keys.TERMS_ACCEPTED_VERSION] ?: "" }
+    val termsAcceptedAtMs: Flow<Long> = context.runsDataStore.data.map { it[Keys.TERMS_ACCEPTED_AT_MS] ?: 0L }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.runsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -369,7 +375,7 @@ class RunsPreferences(private val context: Context) {
     }
 
     suspend fun getMascotVisualStyleSnapshot(): String {
-        return context.runsDataStore.data.first()[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS"
+        return context.runsDataStore.data.first()[Keys.MASCOT_VISUAL_STYLE] ?: "AIMO_FLAT"
     }
 
     suspend fun isVpnDesiredActiveSnapshot(): Boolean {
@@ -390,7 +396,7 @@ class RunsPreferences(private val context: Context) {
             overlaySizeDp = (p[Keys.OVERLAY_SIZE_DP] ?: 68).coerceIn(52, 96),
             overlayAutoHideEnabled = p[Keys.OVERLAY_AUTO_HIDE_ENABLED] ?: true,
             overlayAutoHideSeconds = (p[Keys.OVERLAY_AUTO_HIDE_SECONDS] ?: 8).coerceIn(4, 30),
-            mascotVisualStyle = p[Keys.MASCOT_VISUAL_STYLE] ?: "AURA_GLASS",
+            mascotVisualStyle = p[Keys.MASCOT_VISUAL_STYLE] ?: "AIMO_FLAT",
             bootNotifyEnabled = p[Keys.BOOT_NOTIFY_ENABLED] ?: true,
             notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
             mcpServer24hEnabled = p[Keys.MCP_SERVER_24H_ENABLED] ?: true
@@ -416,6 +422,26 @@ class RunsPreferences(private val context: Context) {
 
     suspend fun setProtectionPreset(presetKey: String) {
         context.runsDataStore.edit { it[Keys.PROTECTION_PRESET] = presetKey.trim().uppercase() }
+    }
+
+    suspend fun setSelectedFocusTags(tags: Set<String>) {
+        context.runsDataStore.edit { it[Keys.SELECTED_FOCUS_TAGS] = tags.map { t -> t.trim().take(32) }.filter { t -> t.isNotBlank() }.take(12).toSet() }
+    }
+
+    suspend fun setAccountEmail(email: String) {
+        context.runsDataStore.edit { it[Keys.ACCOUNT_EMAIL] = email.trim().take(160) }
+    }
+
+    suspend fun setTermsAccepted(version: String, acceptedAtMs: Long = System.currentTimeMillis()) {
+        context.runsDataStore.edit {
+            it[Keys.TERMS_ACCEPTED_VERSION] = version.trim().take(24)
+            it[Keys.TERMS_ACCEPTED_AT_MS] = acceptedAtMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun getTermsAcceptedSnapshot(): Pair<String, Long> {
+        val p = context.runsDataStore.data.first()
+        return (p[Keys.TERMS_ACCEPTED_VERSION] ?: "") to (p[Keys.TERMS_ACCEPTED_AT_MS] ?: 0L)
     }
 
     suspend fun completeOnboarding(
@@ -454,6 +480,10 @@ class RunsPreferences(private val context: Context) {
         repeat(length) { sb.append(alphabet[rng.nextInt(alphabet.length)]) }
         return sb.toString()
     }
+
+    companion object {
+        const val CURRENT_TERMS_VERSION = "2.0.1"
+    }
 }
 
 data class BootRestorePrefs(
@@ -464,7 +494,7 @@ data class BootRestorePrefs(
     val overlaySizeDp: Int,
     val overlayAutoHideEnabled: Boolean = true,
     val overlayAutoHideSeconds: Int = 8,
-    val mascotVisualStyle: String = "AURA_GLASS",
+    val mascotVisualStyle: String = "AIMO_FLAT",
     val bootNotifyEnabled: Boolean,
     val notificationsEnabled: Boolean,
     val mcpServer24hEnabled: Boolean = true

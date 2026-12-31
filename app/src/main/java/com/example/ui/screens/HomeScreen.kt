@@ -94,7 +94,7 @@ fun HomeScreen(
         colors = listOf(
             RunsTheme.colors.heroTop,
             RunsTheme.colors.heroMid,
-            if (isDark) Color(0xFF080B11) else Color(0xFF4FB6FF)
+            if (isDark) Color(0xFF050608) else Color(0xFF8CD3FF)
         )
     )
     val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -160,11 +160,16 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                WeeklyDateStrip(onBlueHeader = true)
+                // Arco Semanal iOS 27 ("A Mindful Week")
+                Ios27WeeklyRhythmArc(
+                    weeklyValues = state.weeklyFocusMin,
+                    dailyGoal = goalMinutes,
+                    onBlueHeader = true
+                )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -173,26 +178,26 @@ fun HomeScreen(
                 ) {
                     Column {
                         Text(
-                            text = "Hoje",
+                            text = "Foco hoje",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = Color.White.copy(alpha = 0.84f)
                         )
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "$completedToday",
+                                text = "${state.focusMinutesToday}",
                                 style = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = 40.sp,
-                                    lineHeight = 42.sp,
+                                    fontSize = 48.sp,
+                                    lineHeight = 48.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = "tnum"
                                 ),
                                 color = Color.White
                             )
                             Text(
-                                text = if (todayGoals.size == 1) "meta concluída" else "metas concluídas",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.padding(bottom = 7.dp)
+                                text = "/${goalMinutes} min",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White.copy(alpha = 0.86f),
+                                modifier = Modifier.padding(bottom = 9.dp)
                             )
                         }
                     }
@@ -200,7 +205,8 @@ fun HomeScreen(
                     // Pill luminoso estilo referência "Active"
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (state.isVpnActive) Color(0xFFD9F9E3) else Color.White.copy(alpha = 0.20f),
+                        color = if (state.isVpnActive) Color(0xFFDDF8E7) else Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (state.isVpnActive) 0.5f else 0.35f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(999.dp))
@@ -211,7 +217,7 @@ fun HomeScreen(
                             .testTag("home_vpn_status_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -219,91 +225,41 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (state.isVpnActive) Color(0xFF18A558) else Color.White.copy(alpha = 0.85f))
+                                    .background(if (state.isVpnActive) Color(0xFF139851) else Color.White.copy(alpha = 0.9f))
                             )
                             Text(
                                 text = if (state.isVpnActive) "Ativo" else "Offline",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (state.isVpnActive) Color(0xFF106B38) else Color.White
+                                color = if (state.isVpnActive) Color(0xFF0E6E3B) else Color.White
                             )
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Indicador translúcido da meta diária de foco escolhida no onboarding
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Meta diária",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.24f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(goalProgress.coerceAtLeast(if (state.focusMinutesToday > 0) 0.04f else 0f))
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.White)
-                            )
-                        }
-                        Text(
-                            text = "${state.focusMinutesToday}/${goalMinutes}m",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = Color.White
-                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 3 Mini Métricas horizontais estilo cabeçalho Apple
+                // 3 chips translúcidos de vidro (Ref 2 "Protein / Carbs / Fat")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    HeaderStatItem(
-                        value = "${state.blockedTodayCount}",
+                    Ios27HeroGlassChip(
                         label = "Bloqueios",
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = onNavigateToProtection)
+                        value = "${state.blockedTodayCount}",
+                        onClick = onNavigateToProtection,
+                        modifier = Modifier.weight(1f)
                     )
-                    VerticalDivider(
-                        modifier = Modifier.height(30.dp),
-                        color = Color.White.copy(alpha = 0.22f)
+                    Ios27HeroGlassChip(
+                        label = "Metas",
+                        value = "$completedToday/${todayGoals.size}",
+                        onClick = onNavigateToHabits,
+                        modifier = Modifier.weight(1f)
                     )
-                    HeaderStatItem(
-                        value = "${state.focusMinutesToday}m",
-                        label = "Foco hoje",
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = if (activeFocus) onCancelFocus else onStartQuickFocus)
-                    )
-                    VerticalDivider(
-                        modifier = Modifier.height(30.dp),
-                        color = Color.White.copy(alpha = 0.22f)
-                    )
-                    HeaderStatItem(
-                        value = "${state.habits.maxOfOrNull { it.currentStreak } ?: 0}d",
+                    Ios27HeroGlassChip(
                         label = "Sequência",
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = onNavigateToHabits)
+                        value = "${state.habits.maxOfOrNull { it.currentStreak } ?: 0}d",
+                        onClick = onNavigateToHabits,
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 }
@@ -488,7 +444,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Card Protagonista do Mascote Runs Metamórfico com aura suave reativa à emoção
+                // Card Protagonista do Mascote único Winners com aura suave reativa à emoção
                 RunsCard(
                     modifier = Modifier.runsStaggeredEntrance(0),
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -501,7 +457,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(
-                            label = "${state.mascotEmotion.labelPt} · ${state.mascotEmotion.shapeLabelPt}",
+                            label = state.mascotEmotion.labelPt,
                             dotColor = state.mascotEmotion.ringColor
                         )
                         val visualOn = state.visualShieldStatus.isRunning && !state.visualShieldStatus.isPaused
@@ -532,7 +488,7 @@ fun HomeScreen(
                         RunsMascot(
                             emotion = state.mascotEmotion,
                             size = 162.dp,
-                            showArmsAndLegs = state.showArmsAndLegs,
+                            showArmsAndLegs = false,
                             visualStyle = state.mascotVisualStyle,
                             expression = state.mascotExpression,
                             expressionSeq = state.mascotExpressionSeq,
@@ -654,7 +610,45 @@ fun HomeScreen(
                     }
                 }
 
-                // Resumo compacto do Modo de Proteção (um toque abre a aba Proteção)
+                // Cartão "Progresso de hoje" estilo Ref 1 & 2 (barra iridescente + triângulo marcador)
+                Ios27GlassCard(
+                    cornerRadius = 26.dp,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column {
+                            Text(
+                                text = "Progresso de hoje",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Tempo focado contra distrações",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "${state.focusMinutesToday}/${goalMinutes}m",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Ios27IridescentProgressBar(
+                        progress = goalProgress,
+                        startLabel = "0 min",
+                        endLabel = "${goalMinutes} min"
+                    )
+                }
+
+                // Resumo compacto do Modo de Proteção (cartão pastel wash estilo Ref 4)
                 val preset = state.protectionPreset
                 val shieldDot = when {
                     preset == com.example.guardian.ProtectionPreset.LEVE -> RunsTheme.colors.coach
@@ -666,27 +660,24 @@ fun HomeScreen(
                     state.isVpnActive -> "${state.blockedTodayCount} tentações barradas hoje"
                     else -> "Toca para concluir a ativação do escudo"
                 }
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                Ios27GlassCard(
+                    cornerRadius = 26.dp,
+                    tintAccent = shieldDot,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(26.dp))
                         .clickable(onClick = onNavigateToProtection)
                         .testTag("home_protection_mode_card")
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = shieldDot.copy(alpha = 0.14f),
-                            modifier = Modifier.size(42.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            color = shieldDot.copy(alpha = 0.16f),
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -700,7 +691,7 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Modo ${preset.labelPt}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = shieldSubtitle,

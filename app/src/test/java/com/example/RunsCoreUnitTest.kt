@@ -308,19 +308,35 @@ class RunsCoreUnitTest {
     }
 
     @Test
-    fun mascot_stylesExpressionsContrastAndInfractionWakeRules() {
+    fun mascot_stateMachineTransitionsExpressionsAndAutoReturnRules() {
+        // Style is locked permanently to flat logo aesthetic
         assertEquals(
             com.example.mascot.MascotVisualStyle.AIMO_FLAT,
             com.example.mascot.MascotVisualStyle.fromKey("aimo_flat")
         )
         assertEquals(
-            com.example.mascot.MascotVisualStyle.AURA_GLASS,
+            com.example.mascot.MascotVisualStyle.AIMO_FLAT,
             com.example.mascot.MascotVisualStyle.fromKey("unknown_style")
+        )
+
+        // All emotions share the single permanent Winners squircle body
+        assertTrue(
+            com.example.mascot.MascotEmotion.entries.all {
+                it.shape == com.example.mascot.MascotShape.SQUIRCLE
+            }
         )
 
         assertEquals(
             com.example.mascot.MascotExpression.ALERT_PULSE,
             com.example.mascot.MascotExpression.fromKey("alert_pulse")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.SUSPICIOUS_SQUINT,
+            com.example.mascot.MascotExpression.fromKey("suspicious_squint")
+        )
+        assertEquals(
+            com.example.mascot.MascotExpression.SLEEP_DRIFT,
+            com.example.mascot.MascotExpression.fromKey("sleep_drift")
         )
         assertEquals(
             com.example.mascot.MascotExpression.SMILE,
@@ -331,30 +347,32 @@ class RunsCoreUnitTest {
             com.example.mascot.MascotExpression.fromKey("invalid")
         )
 
-        // Bright body gets dark ink eyes; dark body gets soft white eyes
-        assertEquals(
-            androidx.compose.ui.graphics.Color(0xFF10131A),
-            com.example.mascot.aimoContrastEyeColor(androidx.compose.ui.graphics.Color(0xFFFDF066))
-        )
-        assertEquals(
-            androidx.compose.ui.graphics.Color(0xFFF6F7FB),
-            com.example.mascot.aimoContrastEyeColor(androidx.compose.ui.graphics.Color(0xFF050608))
-        )
-
         // Urgent / infraction events wake the floating overlay automatically
         assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("APP_BLOCKED", "SUSPEITO"))
         assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("REMOTE_ALERT", "ALERTA"))
         assertTrue(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("BEDTIME_STARTED", "DORMINDO"))
         assertFalse(com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent("INTERACTION_TAP", "FELIZ"))
 
-        // Event-to-expression mapping
+        // Event-to-expression mapping & full transition resolution
+        val blocked = com.example.mascot.MascotStateMachine.resolveTransition("DOMAIN_BLOCKED")
+        assertEquals(com.example.mascot.MascotEmotion.SUSPEITO, blocked.emotion)
+        assertEquals(com.example.mascot.MascotExpression.SUSPICIOUS_SQUINT, blocked.expression)
+        assertTrue(blocked.wakeOverlay)
+        assertTrue(com.example.mascot.MascotStateMachine.shouldAutoReturnToIdle(blocked.emotion))
+
+        val goal = com.example.mascot.MascotStateMachine.resolveTransition("GOAL_COMPLETED")
+        assertEquals(com.example.mascot.MascotEmotion.CELEBRANDO, goal.emotion)
+        assertEquals(com.example.mascot.MascotExpression.SMILE, goal.expression)
+        assertTrue(com.example.mascot.MascotStateMachine.shouldAutoReturnToIdle(goal.emotion))
+
+        val sleep = com.example.mascot.MascotStateMachine.resolveTransition("BEDTIME_STARTED")
+        assertEquals(com.example.mascot.MascotEmotion.DORMINDO, sleep.emotion)
+        assertEquals(com.example.mascot.MascotExpression.SLEEP_DRIFT, sleep.expression)
+        assertFalse(com.example.mascot.MascotStateMachine.shouldAutoReturnToIdle(sleep.emotion))
+
         assertEquals(
             com.example.mascot.MascotExpression.ALERT_PULSE,
-            com.example.mascot.MascotStateMachine.expressionForEvent("DOMAIN_BLOCKED", "SUSPEITO")
-        )
-        assertEquals(
-            com.example.mascot.MascotExpression.SMILE,
-            com.example.mascot.MascotStateMachine.expressionForEvent("GOAL_COMPLETED", "CELEBRANDO")
+            com.example.mascot.MascotStateMachine.expressionForEvent("TAMPER_DETECTED", "ALERTA")
         )
         assertEquals(
             com.example.mascot.MascotExpression.WINK,

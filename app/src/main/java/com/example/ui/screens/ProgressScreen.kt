@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,7 +80,7 @@ fun ProgressScreen(
         colors = listOf(
             RunsTheme.colors.heroTop,
             RunsTheme.colors.heroMid,
-            if (isDark) Color(0xFF080B11) else Color(0xFF7BC8FF)
+            if (isDark) Color(0xFF050608) else Color(0xFF8CD3FF)
         )
     )
 
@@ -264,22 +263,23 @@ fun ProgressScreen(
                     .padding(top = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 3 KPIs humanos diretos
+                // 3 KPIs humanos diretos em vidro fosco ("Your Analytics" iOS 27)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .runsStaggeredEntrance(0),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ProductivityKpiCard(
+                    Ios27FrostedMetricTile(
                         icon = RunsSymbols.ClockRing,
                         accent = MaterialTheme.colorScheme.primary,
                         label = "Foco",
                         value = formatMinutesCompact(totalFocusWeek),
                         subtitle = "últimos 7 dias",
+                        featuredWash = true,
                         modifier = Modifier.weight(1f)
                     )
-                    ProductivityKpiCard(
+                    Ios27FrostedMetricTile(
                         icon = RunsSymbols.GuardHex,
                         accent = RunsTheme.colors.danger,
                         label = "Barradas",
@@ -287,7 +287,7 @@ fun ProgressScreen(
                         subtitle = "tentações",
                         modifier = Modifier.weight(1f)
                     )
-                    ProductivityKpiCard(
+                    Ios27FrostedMetricTile(
                         icon = RunsSymbols.CalendarDot,
                         accent = RunsTheme.colors.success,
                         label = "No alvo",
@@ -298,8 +298,9 @@ fun ProgressScreen(
                 }
 
                 // Gráfico único e limpo de Foco Semanal
-                RunsCard(
+                Ios27GlassCard(
                     modifier = Modifier.runsStaggeredEntrance(1),
+                    cornerRadius = 28.dp,
                     contentPadding = PaddingValues(18.dp)
                 ) {
                     Row(
@@ -384,12 +385,12 @@ fun ProgressScreen(
 
                 // Conquistas (recolhível para encurtar a tela)
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                    border = BorderStroke(0.9.dp, RunsTheme.colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .clickable {
                             haptics.tick()
                             showAchievements = !showAchievements
@@ -468,12 +469,12 @@ fun ProgressScreen(
                 // Histórico recente (recolhível para encurtar a tela)
                 val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, RunsTheme.colors.border),
+                    border = BorderStroke(0.9.dp, RunsTheme.colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .clickable {
                             haptics.tick()
                             showHistory = !showHistory
@@ -559,58 +560,5 @@ fun ProgressScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ProductivityKpiCard(
-    icon: ImageVector,
-    accent: Color,
-    label: String,
-    value: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    RunsCard(
-        modifier = modifier,
-        contentPadding = PaddingValues(14.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = accent.copy(alpha = 0.14f),
-                modifier = Modifier.size(30.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                }
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum"
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = RunsTheme.colors.textTertiary,
-            maxLines = 1
-        )
     }
 }

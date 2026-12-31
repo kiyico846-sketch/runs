@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.cloud.AccountPreferencesPayload
 import com.example.data.cloud.CloudStreamState
 import com.example.data.cloud.CloudSyncBundle
 import com.example.data.cloud.CloudSyncGateway
@@ -447,7 +448,7 @@ class RunsRepository(
         return disciplineDao.unlockAchievement(code) > 0
     }
 
-    // Mascote
+    // Mascote (despacho local unificado através da máquina de estados)
     suspend fun recordMascotEvent(
         trigger: String,
         emotion: String,
@@ -455,22 +456,37 @@ class RunsRepository(
         expression: String? = null,
         wakeOverlay: Boolean? = null
     ) {
-        mascotCoachDao.insertMascotEvent(
-            MascotEventEntity(triggerEvent = trigger, resultingEmotion = emotion, message = message)
+        val transition = com.example.mascot.MascotStateMachine.resolveTransition(
+            trigger = trigger,
+            requestedEmotion = emotion,
+            requestedExpression = expression,
+            wakeOverlayOverride = wakeOverlay
         )
-        mascotCoachDao.updateMascotState(emotion = emotion, message = message)
-        val shouldWake = wakeOverlay ?: com.example.mascot.MascotStateMachine.isInfractionOrUrgentEvent(trigger, emotion)
-        val resolvedExpr = expression ?: com.example.mascot.MascotStateMachine.expressionForEvent(trigger, emotion).key
-        onMascotEventListener?.invoke(trigger, emotion, message, resolvedExpr, shouldWake)
+        mascotCoachDao.insertMascotEvent(
+            MascotEventEntity(
+                triggerEvent = trigger,
+                resultingEmotion = transition.emotion.name,
+                message = message
+            )
+        )
+        mascotCoachDao.updateMascotState(emotion = transition.emotion.name, message = message)
+        onMascotEventListener?.invoke(
+            trigger,
+            transition.emotion.name,
+            message,
+            transition.expression.key,
+            transition.wakeOverlay
+        )
     }
 
     suspend fun setMascotEmotion(emotion: String, message: String, expression: String? = null) {
-        mascotCoachDao.updateMascotState(emotion = emotion, message = message)
-        onMascotEventListener?.invoke("MOOD_CHANGED", emotion, message, expression, false)
+        val resolved = com.example.mascot.MascotEmotion.fromKey(emotion)
+        mascotCoachDao.updateMascotState(emotion = resolved.name, message = message)
+        onMascotEventListener?.invoke("MOOD_CHANGED", resolved.name, message, expression, false)
     }
 
     suspend fun updateMascotName(name: String) {
-        val clean = name.trim().take(24).ifBlank { "Runs" }
+        val clean = name.trim().take(24).ifBlank { "Winners" }
         mascotCoachDao.updateMascotName(clean)
     }
 
@@ -522,9 +538,16 @@ class RunsRepository(
     suspend fun clearAuditLogs() = mascotCoachDao.clearAuditLogs()
 
     // Sincronização inicial + escuta em tempo real Room <-> Firestore
-    suspend fun syncWithCloudOnLogin(uid: String, fallbackDisplayName: String?) {
+    suspend fun syncWithCloudOnLogin(
+        uid: String,
+        fallbackDisplayName: String?,
+        fallbackEmail: String? = null
+    ) {
         val remote = cloud ?: return
         ensureSeeded()
+        if (!fallbackEmail.isNullOrBlank()) {
+            prefs.setAccountEmail(fallbackEmail)
+        }
         val (bridgeId, _) = prefs.ensureMcpBridgeCredentials(RunsCloudRepository.defaultBridgeId(uid))
         val agentLink = "runs://mcp/$bridgeId"
 
@@ -533,12 +556,27 @@ class RunsRepository(
             val remoteProfile = bundle.profile
             if (remoteProfile != null) {
                 mergeProfileFromCloud(remoteProfile)
+                val (localTermsVersion, _) = prefs.getTermsAcceptedSnapshot()
+                val shouldPushTermsOrEmail =
+                    (remoteProfile.accountEmail.isBlank() && !fallbackEmail.isNullOrBlank()) ||
+                        (remoteProfile.termsAcceptedVersion != localTermsVersion &&
+                            localTermsVersion == RunsPreferences.CURRENT_TERMS_VERSION)
+                if (shouldPushTermsOrEmail) {
+                    syncProfileToCloud(
+                        displayName = prefs.userName.first().ifBlank { remoteProfile.displayName },
+                        mascotName = prefs.mascotName.first().ifBlank { remoteProfile.mascotName },
+                        dailyFocusGoalMinutes = prefs.dailyFocusGoalMinutes.first(),
+                        markTermsAcceptedNow = localTermsVersion == RunsPreferences.CURRENT_TERMS_VERSION &&
+                            remoteProfile.termsAcceptedVersion != localTermsVersion
+                    )
+                }
             } else {
                 val localName = prefs.userName.first().ifBlank { fallbackDisplayName.orEmpty() }
                 if (localName.isNotBlank()) prefs.setUserName(localName)
                 val localMascot = prefs.mascotName.first()
                 val localGoal = prefs.dailyFocusGoalMinutes.first()
                 val bedtime = protectionDao.getBedtimeSchedule()
+                val (localTermsVersion, _) = prefs.getTermsAcceptedSnapshot()
                 remote.upsertUserProfile(
                     displayName = localName,
                     mascotName = localMascot,
@@ -548,7 +586,10 @@ class RunsRepository(
                     sleepStartHour = bedtime?.startHour ?: 23,
                     sleepEndHour = bedtime?.endHour ?: 7,
                     sleepModeEnabled = bedtime?.isEnabled ?: false,
-                    strictProtectionLocked = true
+                    strictProtectionLocked = true,
+                    extras = buildAccountPreferencesPayload(
+                        markTermsAcceptedNow = localTermsVersion.isNotBlank()
+                    )
                 )
             }
 
@@ -645,6 +686,9 @@ class RunsRepository(
     }
 
     private suspend fun mergeProfileFromCloud(remoteProfile: UserProfileDoc) {
+        if (remoteProfile.accountEmail.isNotBlank()) {
+            prefs.setAccountEmail(remoteProfile.accountEmail)
+        }
         if (remoteProfile.displayName.isNotBlank()) prefs.setUserName(remoteProfile.displayName)
         if (remoteProfile.mascotName.isNotBlank()) {
             prefs.setMascotName(remoteProfile.mascotName)
@@ -653,6 +697,59 @@ class RunsRepository(
         prefs.setDailyFocusGoalMinutes(remoteProfile.dailyFocusGoalMinutes)
         if (remoteProfile.mcpBridgeId.isNotBlank()) {
             prefs.ensureMcpBridgeCredentials(remoteProfile.mcpBridgeId)
+        }
+
+        // Preferências de conta e aparência (diagnóstico de vícios NUNCA é sincronizado)
+        if (remoteProfile.themeMode.isNotBlank()) {
+            prefs.setThemeMode(ThemeMode.fromKey(remoteProfile.themeMode))
+        }
+        if (remoteProfile.protectionPreset.isNotBlank()) {
+            prefs.setProtectionPreset(remoteProfile.protectionPreset)
+        }
+        if (remoteProfile.mascotVisualStyle.isNotBlank()) {
+            prefs.setMascotVisualStyle(remoteProfile.mascotVisualStyle)
+        }
+        if (remoteProfile.selectedFocusTags.isNotEmpty()) {
+            prefs.setSelectedFocusTags(remoteProfile.selectedFocusTags.toSet())
+        }
+        val existingMascot = mascotCoachDao.observeMascotProfile().first()
+        val desiredMascotName = remoteProfile.mascotName.ifBlank { existingMascot?.name ?: "Winners" }
+        val desiredEmotion = remoteProfile.mascotEmotion.ifBlank { existingMascot?.emotion ?: "FELIZ" }
+        mascotCoachDao.upsertMascotProfile(
+            MascotProfileEntity(
+                id = 1,
+                name = desiredMascotName,
+                emotion = desiredEmotion,
+                statusBubble = existingMascot?.statusBubble ?: "Estou contigo. Pronto para proteger o teu foco hoje.",
+                showArmsAndLegs = false
+            )
+        )
+        prefs.setVisualScanIntervalSeconds(remoteProfile.visualScanIntervalSeconds.coerceIn(7, 20))
+        prefs.setPinterestLinkBlockEnabled(remoteProfile.pinterestLinkBlockEnabled)
+        prefs.setSettingsSelfProtectEnabled(remoteProfile.settingsSelfProtectEnabled)
+        prefs.setProactiveMascotEnabled(remoteProfile.proactiveMascotEnabled)
+        prefs.setOverlayAutoHide(
+            enabled = remoteProfile.overlayAutoHideEnabled,
+            seconds = remoteProfile.overlayAutoHideSeconds.coerceIn(4, 30)
+        )
+        prefs.setNotificationsEnabled(remoteProfile.notificationsEnabled)
+        prefs.setAutoStartOnBoot(remoteProfile.autoStartOnBoot)
+        prefs.setRestoreOverlayOnBoot(remoteProfile.restoreOverlayOnBoot)
+        prefs.setBootNotifyEnabled(remoteProfile.bootNotifyEnabled)
+
+        if (remoteProfile.termsAcceptedVersion.isNotBlank()) {
+            val (localVer, localAtMs) = prefs.getTermsAcceptedSnapshot()
+            val remoteAtMs = remoteProfile.termsAcceptedAt?.toDate()?.time ?: 0L
+            val shouldApplyRemote = localVer.isBlank() ||
+                (remoteProfile.termsAcceptedVersion == RunsPreferences.CURRENT_TERMS_VERSION &&
+                    localVer != RunsPreferences.CURRENT_TERMS_VERSION) ||
+                (remoteProfile.termsAcceptedVersion == localVer && remoteAtMs > localAtMs)
+            if (shouldApplyRemote) {
+                prefs.setTermsAccepted(
+                    version = remoteProfile.termsAcceptedVersion,
+                    acceptedAtMs = if (remoteAtMs > 0L) remoteAtMs else System.currentTimeMillis()
+                )
+            }
         }
     }
 
@@ -824,10 +921,39 @@ class RunsRepository(
         }
     }
 
+    private suspend fun buildAccountPreferencesPayload(
+        markTermsAcceptedNow: Boolean = false
+    ): AccountPreferencesPayload {
+        val mascot = mascotCoachDao.observeMascotProfile().first()
+        val (termsVer, _) = prefs.getTermsAcceptedSnapshot()
+        return AccountPreferencesPayload(
+            accountEmail = prefs.accountEmail.first(),
+            themeMode = prefs.themeMode.first().name,
+            protectionPreset = prefs.protectionPreset.first(),
+            mascotEmotion = mascot?.emotion ?: "FELIZ",
+            mascotVisualStyle = com.example.mascot.MascotVisualStyle.AIMO_FLAT.key,
+            showArmsAndLegs = false,
+            selectedFocusTags = prefs.selectedFocusTags.first().toList(),
+            visualScanIntervalSeconds = prefs.visualScanIntervalSeconds.first().coerceIn(7, 20),
+            pinterestLinkBlockEnabled = prefs.pinterestLinkBlockEnabled.first(),
+            settingsSelfProtectEnabled = prefs.settingsSelfProtectEnabled.first(),
+            proactiveMascotEnabled = prefs.proactiveMascotEnabled.first(),
+            overlayAutoHideEnabled = prefs.overlayAutoHideEnabled.first(),
+            overlayAutoHideSeconds = prefs.overlayAutoHideSeconds.first().coerceIn(4, 30),
+            notificationsEnabled = prefs.notificationsEnabled.first(),
+            autoStartOnBoot = prefs.autoStartOnBoot.first(),
+            restoreOverlayOnBoot = prefs.restoreOverlayOnBoot.first(),
+            bootNotifyEnabled = prefs.bootNotifyEnabled.first(),
+            termsAcceptedVersion = termsVer,
+            markTermsAcceptedNow = markTermsAcceptedNow
+        )
+    }
+
     suspend fun syncProfileToCloud(
         displayName: String,
         mascotName: String,
-        dailyFocusGoalMinutes: Int
+        dailyFocusGoalMinutes: Int,
+        markTermsAcceptedNow: Boolean = false
     ) {
         val remote = activeCloud ?: return
         val (bridgeId, _) = prefs.ensureMcpBridgeCredentials()
@@ -841,7 +967,8 @@ class RunsRepository(
             sleepStartHour = bedtime?.startHour ?: 23,
             sleepEndHour = bedtime?.endHour ?: 7,
             sleepModeEnabled = bedtime?.isEnabled ?: false,
-            strictProtectionLocked = true
+            strictProtectionLocked = true,
+            extras = buildAccountPreferencesPayload(markTermsAcceptedNow = markTermsAcceptedNow)
         )
     }
 
